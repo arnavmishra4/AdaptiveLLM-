@@ -29,7 +29,17 @@ def spec_delta(before, after):
         return {}
     a = after["accepted_tokens"] - before["accepted_tokens"]
     d = after["draft_tokens"] - before["draft_tokens"]
-    return {"accepted_tokens": a, "draft_tokens": d, "acceptance_rate": a / d if d else None}
+    if a < 0 or d <= 0 or a > d:  # container restart / different replica
+        return {"reason": f"bad counter delta (accepted={a}, draft={d})"}
+    return {"accepted_tokens": a, "draft_tokens": d, "acceptance_rate": a / d}
+
+
+def decode_rate(completion_tokens, latency_s, ttft_s):
+    """Decode tokens/s, or None when the decode window is too small to mean anything."""
+    if ttft_s is None or latency_s is None or not completion_tokens or completion_tokens <= 1 \
+            or latency_s - ttft_s < 0.05:
+        return None
+    return completion_tokens / (latency_s - ttft_s)
 
 
 def fetch_metrics(tier):
@@ -39,28 +49,28 @@ def fetch_metrics(tier):
         return None
     base = url.rstrip("/").removesuffix("/v1")
     r = httpx.get(base + "/metrics", headers={"Authorization": f"Bearer {os.environ.get('VLLM_API_KEY', '')}"},
-                  timeout=15)
+                  timeout=60)
     r.raise_for_status()
     return r.text
 
 
 def _tok_s(path):
     vals = []
-    for l in open(path):
-        r = json.loads(l)
-        if r.get("error") is not None:
-            continue
-        v = r.get("decode_tok_s")
-        if v is None and r.get("completion_tokens") and r.get("latency_s") and r.get("ttft_s") is not None \
-                and r["latency_s"] > r["ttft_s"]:
-            v = r["completion_tokens"] / (r["latency_s"] - r["ttft_s"])
-        if v is not None:
-            vals.append(v)
+    with open(path) as f:
+        for l in f:
+            r = json.loads(l)
+            if r.get("error") is not None:
+                continue
+            v = decode_rate(r.get("completion_tokens"), r.get("latency_s"), r.get("ttft_s"))
+            if v is None and "decode_tok_s" in r:
+                v = r["decode_tok_s"]
+            if v is not None:
+                vals.append(v)
     return statistics.median(vals) if vals else None
 
 
-def write_eagle_report(results_dir, before, after, unsupported_file="results/eagle_unsupported.txt"):
-    """Write <results_dir>/eagle.json from two spec-decode snapshots plus the medium / medium-eagle answers."""
+def write_eagle_report(results_dir, unsupported_file="results/eagle_unsupported.txt"):
+    """Write <results_dir>/eagle.json from the medium / medium-eagle answers and the run_tier metrics sidecar."""
     d, unsupported = Path(results_dir), Path(unsupported_file)
     with_f, without_f = d / "medium-eagle.jsonl", d / "medium.jsonl"
     rep = {"supported": True, "acceptance_rate": None, "tok_s_with": None, "tok_s_without": None, "error": None}
@@ -69,8 +79,13 @@ def write_eagle_report(results_dir, before, after, unsupported_file="results/eag
     elif not with_f.exists():
         rep.update(supported=False, error="no medium-eagle answers")
     else:
-        rep["acceptance_rate"] = spec_delta(before, after).get("acceptance_rate")
+        side = Path(str(with_f) + ".metrics.json")
+        if side.exists():
+            rep["acceptance_rate"] = json.loads(side.read_text()).get("acceptance_rate")
         rep["tok_s_with"] = _tok_s(with_f)
         rep["tok_s_without"] = _tok_s(without_f) if without_f.exists() else None
+        missing = [k for k in ("acceptance_rate", "tok_s_with", "tok_s_without") if rep[k] is None]
+        if missing:
+            rep["error"] = "missing: " + ", ".join(missing)
     (d / "eagle.json").write_text(json.dumps(rep, indent=2))
     return rep

@@ -44,6 +44,23 @@ def _snap(fetch, tier):
         return {}
 
 
+def _record(side, before, after, rows):
+    """Add this segment's spec-decode delta to the sidecar; bad deltas are logged, not added."""
+    if not before or not after:
+        return
+    tot = json.loads(side.read_text()) if side.exists() else {}
+    d = metrics_parse.spec_delta(before, after)
+    if "reason" in d:
+        tot.setdefault("reasons", []).append(d["reason"])
+    else:
+        tot["accepted_tokens"] = tot.get("accepted_tokens", 0) + d["accepted_tokens"]
+        tot["draft_tokens"] = tot.get("draft_tokens", 0) + d["draft_tokens"]
+        tot["acceptance_rate"] = tot["accepted_tokens"] / tot["draft_tokens"]
+        tot["segments"] = tot.get("segments", 0) + 1
+        tot["rows_covered"] = tot.get("rows_covered", 0) + rows
+    side.write_text(json.dumps(tot))
+
+
 def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, sleep=time.sleep, clock=time.monotonic,
              metrics_fetch=metrics_parse.fetch_metrics):
     client = client or _client()
@@ -66,7 +83,7 @@ def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, s
             _ask(client, tier, [{"role": "user", "content": "Say hi."}])
         except Exception:
             pass
-    before = _snap(metrics_fetch, tier)
+    before = _snap(metrics_fetch, tier) if todo else {}
     last, window = None, deque()  # window: (time, tokens) within the last 60 s
     with out.open("a") as f:
         for p in todo:
@@ -109,14 +126,11 @@ def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, s
                     row["error"] = repr(e)
                     break
             window.append((clock(), (row["prompt_tokens"] or 0) + (row["completion_tokens"] or 0) or est))
-            c, lat, tt = row["completion_tokens"], row["latency_s"], row["ttft_s"]
-            row["decode_tok_s"] = c / (lat - tt) if c and lat and tt is not None and lat > tt else None
+            row["decode_tok_s"] = metrics_parse.decode_rate(row["completion_tokens"], row["latency_s"], row["ttft_s"])
             f.write(json.dumps(row) + "\n")
             f.flush()
-    after = _snap(metrics_fetch, tier)
-    if before and after:
-        Path(str(out) + ".metrics.json").write_text(json.dumps(
-            {"before": before, "after": after, "delta": metrics_parse.spec_delta(before, after)}))
+    if todo:
+        _record(Path(str(out) + ".metrics.json"), before, _snap(metrics_fetch, tier), len(todo))
 
 
 if __name__ == "__main__":

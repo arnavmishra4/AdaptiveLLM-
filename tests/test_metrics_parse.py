@@ -29,13 +29,57 @@ def test_decode_tok_s_in_rows(tmp_path):
     assert "decode_tok_s" in row
 
 
+def _bump(acc, dr):
+    return f"vllm:spec_decode_num_accepted_tokens_total {acc}\nvllm:spec_decode_num_draft_tokens_total {dr}\n"
+
+
+def _go(tmp_path, n, snaps, name="o.jsonl"):
+    out = str(tmp_path / name)
+    it = iter(snaps)
+    rt.run_tier(_prompts(tmp_path, n), "medium-eagle", out, rpm=6000, tpm=10**9, client=Fake(), warmup=False,
+                sleep=lambda s: None, metrics_fetch=lambda tier: next(it))
+    return out, Path(out + ".metrics.json")
+
+
 def test_run_tier_snapshots_metrics(tmp_path):
+    _, side = _go(tmp_path, 1, [SAMPLE, SAMPLE.replace("180.0", "380.0").replace("300.0", "500.0")])
+    assert json.loads(side.read_text())["accepted_tokens"] == 200
+
+
+def test_resume_accumulates_metrics(tmp_path):
+    out, side = _go(tmp_path, 2, [_bump(0, 0), _bump(60, 100)])
+    # add a prompt file with 4 prompts: resume does the 2 new ones
+    _go(tmp_path, 4, [_bump(100, 200), _bump(160, 300)])
+    j = json.loads(side.read_text())
+    assert (j["accepted_tokens"], j["draft_tokens"], j["segments"], j["rows_covered"]) == (120, 200, 2, 4)
+    assert j["acceptance_rate"] == 0.6
+
+
+def test_noop_rerun_keeps_sidecar(tmp_path):
+    out, side = _go(tmp_path, 2, [_bump(0, 0), _bump(60, 100)])
+    before = side.read_text()
+    _go(tmp_path, 2, [_bump(5, 5), _bump(5, 5)])
+    assert side.read_text() == before
+
+
+def test_counter_reset_rejected(tmp_path):
+    assert mp.spec_delta({"accepted_tokens": 100, "draft_tokens": 200}, {"accepted_tokens": 5, "draft_tokens": 10})["reason"]
+    assert "reason" in mp.spec_delta({"accepted_tokens": 0, "draft_tokens": 10}, {"accepted_tokens": 30, "draft_tokens": 20})
+    assert "reason" in mp.spec_delta({"accepted_tokens": 0, "draft_tokens": 10}, {"accepted_tokens": 0, "draft_tokens": 10})
+    out, side = _go(tmp_path, 1, [_bump(100, 200), _bump(5, 10)])
+    j = json.loads(side.read_text())
+    assert j.get("accepted_tokens", 0) == 0 and j["reasons"]
+
+
+def test_tiny_decode_window_gives_none(tmp_path):
     out = str(tmp_path / "o.jsonl")
-    snaps = iter([SAMPLE, SAMPLE.replace("180.0", "380.0").replace("300.0", "500.0")])
-    rt.run_tier(_prompts(tmp_path, 1), "medium-eagle", out, rpm=6000, tpm=10**9, client=Fake(), warmup=False,
-                sleep=lambda s: None, metrics_fetch=lambda tier: next(snaps))
-    side = json.loads(Path(out + ".metrics.json").read_text())
-    assert side["delta"]["accepted_tokens"] == 200
+    rt.run_tier(_prompts(tmp_path, 1), "small", out, rpm=6000, tpm=10**9, client=Fake(), warmup=False,
+                sleep=lambda s: None)
+    assert json.loads(open(out).readline())["decode_tok_s"] is None  # fake is instant, 2 tokens
+    p = tmp_path / "a.jsonl"
+    p.write_text(json.dumps({"latency_s": 1.01, "ttft_s": 1.0, "completion_tokens": 50}) + "\n"
+                 + json.dumps({"latency_s": 2.0, "ttft_s": 1.0, "completion_tokens": 1}) + "\n")
+    assert mp._tok_s(p) is None
 
 
 def test_metrics_failure_never_fails_run(tmp_path):
@@ -53,19 +97,30 @@ def _ans(path, tier, tps):
                             for i in range(3)))
 
 
+def _side(path, acc, dr):
+    Path(str(path) + ".metrics.json").write_text(json.dumps(
+        {"accepted_tokens": acc, "draft_tokens": dr, "acceptance_rate": acc / dr, "segments": 1, "rows_covered": 3}))
+
+
 def test_write_eagle_report(tmp_path):
     _ans(tmp_path / "medium.jsonl", "medium", 40)
     _ans(tmp_path / "medium-eagle.jsonl", "medium-eagle", 70)
-    before, after = {"accepted_tokens": 10, "draft_tokens": 20}, {"accepted_tokens": 70, "draft_tokens": 120}
-    d = mp.write_eagle_report(tmp_path, before, after, unsupported_file=tmp_path / "nope.txt")
+    _side(tmp_path / "medium-eagle.jsonl", 60, 100)
+    d = mp.write_eagle_report(tmp_path, unsupported_file=tmp_path / "nope.txt")
     j = json.loads((tmp_path / "eagle.json").read_text())
     assert j == d and j["supported"] is True and j["acceptance_rate"] == 0.6
     assert j["tok_s_with"] == 70 and j["tok_s_without"] == 40 and j["error"] is None
 
 
+def test_eagle_missing_metrics_sets_error(tmp_path):
+    _ans(tmp_path / "medium-eagle.jsonl", "medium-eagle", 70)
+    d = mp.write_eagle_report(tmp_path, unsupported_file=tmp_path / "nope.txt")
+    assert d["supported"] is True and d["error"]
+
+
 def test_eagle_unsupported(tmp_path):
     (tmp_path / "u.txt").write_text("spec decode not supported")
-    d = mp.write_eagle_report(tmp_path, {}, {}, unsupported_file=tmp_path / "u.txt")
+    d = mp.write_eagle_report(tmp_path, unsupported_file=tmp_path / "u.txt")
     assert d["supported"] is False and "not supported" in d["error"]
-    d = mp.write_eagle_report(tmp_path, {}, {}, unsupported_file=tmp_path / "nope.txt")  # no answers
+    d = mp.write_eagle_report(tmp_path, unsupported_file=tmp_path / "nope.txt")  # no answers
     assert d["supported"] is False
