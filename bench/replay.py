@@ -12,7 +12,7 @@ from bench.cost import request_cost
 from bench.grade import grade_exact
 
 STRATEGIES = ["always_small", "always_medium", "always_large", "random", "prompted_v1", "prompted_3tier",
-              "router", "router_cache", "router_cache_eagle", "router_cache_5pct"]
+              "router", "router_cache", "router_cache_eagle", "router_cache_v1default"]
 LATENCY_KIND = "computed"  # saved per-request latencies plus measured overheads, not a live run
 COLUMNS = ["strategy", "concurrency", "accuracy", "accuracy_lo", "accuracy_hi", "cost_per_1k", "cost_lo",
            "cost_hi", "p50_s", "p95_s", "latency_kind", "cache_hit_rate", "cache_false_hit_rate"]
@@ -59,7 +59,7 @@ def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_ov
     tiers = _choose(strategy, data, rng)
     served = {}  # id -> (tier, answer row) the strategy gave
     use_cache = strategy.startswith("router_cache")
-    threshold = data["cache_threshold_5pct"] if strategy == "router_cache_5pct" else data.get("cache_threshold")
+    threshold = data["cache_threshold_v1default"] if strategy == "router_cache_v1default" else data.get("cache_threshold")
     missing = 0
     if use_cache:
         from router_app.classifier import build_text
@@ -138,7 +138,7 @@ def measure_overheads(embed, route, route_v1, route_v3, prompts):
     router_oh = mean_s(lambda p: route(p["messages"]), prompts[:50])
     return {"cache_overhead_s": mean_s(lambda t: embed([t]), texts[:20]) + 0.002,  # + fixed Redis lookup allowance
             "routing_overhead_s": {"router": router_oh, "router_cache": router_oh, "router_cache_eagle": router_oh,
-                                   "router_cache_5pct": router_oh, "prompted_v1": mean_s(route_v1, texts[:20]),
+                                   "router_cache_v1default": router_oh, "prompted_v1": mean_s(route_v1, texts[:20]),
                                    "prompted_3tier": mean_s(route_v3, texts[:20])}}
 
 
@@ -207,7 +207,7 @@ def main():
 
     data = {"prompts": prompts, "answers": answers, "passes": passes,
             "prices": yaml.safe_load(open("bench/prices.yaml")), "cache_threshold": thr["threshold"],
-            "cache_threshold_5pct": thr["threshold_5pct"], "embed": qwen_embed,
+            "cache_threshold_v1default": thr["v1default"]["threshold"], "embed": qwen_embed,
             "route": {"prompted_v1": memo(lambda p: route_v1(build_text(p["messages"]))),
                       "prompted_3tier": memo(lambda p: route_prompted3(build_text(p["messages"]))),
                       "router": memo(lambda p: router.route(p["messages"]))}}

@@ -48,11 +48,13 @@ def test_curve_has_no_negative_thresholds(tmp_path):
     assert all(c["threshold"] >= 0 for c in json.loads(out.read_text())["curve"])
 
 
-def test_threshold_5pct_written(tmp_path):
+def test_v1default_section_written(tmp_path):
     import json
     from bench.cache_threshold import main
     out = tmp_path / "r.json"
     main(n=100, load=_fake, embed=_embed, out=str(out))
     d = json.loads(out.read_text())
-    assert d["threshold_5pct"] >= d["threshold"]
-    assert d["false_hit_rate_5pct"] <= 0.05 and 0 < d["hit_rate_5pct"] <= 1.0
+    assert "threshold_5pct" not in d
+    v = d["v1default"]
+    assert v["threshold"] == 0.15 and v["hit_rate"] == 1.0 and v["false_hit_rate"] == 0.0
+    assert v["paws_hit_rate"] == 1.0 and v["paws_false_hit_rate"] == 0.0

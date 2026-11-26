@@ -4,9 +4,6 @@
  "false_hit_rate": 0.0,
  "n_pairs": 2000,
  "tuning_set": "qqp",
- "threshold_5pct": 0.0,
- "hit_rate_5pct": 0.0013831258644536654,
- "false_hit_rate_5pct": 0.0,
  "curve": [
   {
    "threshold": 0.0008404254913330078,
@@ -509,6 +506,13 @@
    "false_hits": 1259
   }
  ],
+ "v1default": {
+  "threshold": 0.15,
+  "hit_rate": 0.7012448132780082,
+  "false_hit_rate": 0.2938718662952646,
+  "paws_hit_rate": 0.9687848383500557,
+  "paws_false_hit_rate": 0.5370271710175812
+ },
  "paws_stress": {
   "hit_rate": 0.0379041248606466,
   "false_hit_rate": 0.1282051282051282,

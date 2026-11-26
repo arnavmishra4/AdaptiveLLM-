@@ -182,10 +182,9 @@ def test_missing_rows_counted():
     assert replay.replay("always_medium", d, 1)["missing_rows"] == 0
 
 
-def test_sensitivity_strategy_uses_5pct_threshold():
+def test_v1default_strategy_uses_fixed_threshold():
     d = _data()
-    d["cache_threshold_5pct"] = 0.9  # p9 (distance 1.0 vs p1 orthogonal) still a miss; loosen further below
-    d["cache_threshold_5pct"] = 1.5
+    d["cache_threshold_v1default"] = 1.5  # loose enough that p9 also hits
     assert replay.replay("router_cache", d, 1)["cache_hit_rate"] == pytest.approx(0.1)
-    assert replay.replay("router_cache_5pct", d, 1)["cache_hit_rate"] == pytest.approx(0.2)
-    assert "router_cache_5pct" in replay.STRATEGIES
+    assert replay.replay("router_cache_v1default", d, 1)["cache_hit_rate"] == pytest.approx(0.2)
+    assert "router_cache_v1default" in replay.STRATEGIES and "router_cache_5pct" not in replay.STRATEGIES
