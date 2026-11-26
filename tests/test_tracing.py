@@ -23,33 +23,49 @@ def test_noop_without_keys(monkeypatch):
     assert tracing.trace_chat("u1", "hi", "small", False, 0.1, "yo", None) is None
 
 
-def test_trace_fields(monkeypatch):
+def _fake_sdk(monkeypatch):
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk")
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk")
-    seen = []
+    seen = {"attrs": [], "span": [], "end": []}
+
+    class FakeSpan:
+        def end(self, *, end_time):
+            seen["end"].append(end_time)
 
     class FakeClient:
-        def start_as_current_observation(self, **kw):
-            seen.append(("span", kw))
-            return contextlib.nullcontext()
+        def start_observation(self, *, name, input, output, level, status_message, metadata):
+            seen["span"].append(dict(name=name, input=input, output=output, level=level,
+                                     status_message=status_message, metadata=metadata))
+            return FakeSpan()
 
     @contextlib.contextmanager
-    def fake_propagate(**kw):
-        seen.append(("attrs", kw))
+    def fake_propagate(*, user_id, trace_name, tags, metadata):
+        seen["attrs"].append(dict(user_id=user_id, trace_name=trace_name, tags=tags, metadata=metadata))
         yield
 
     monkeypatch.setattr(tracing, "Langfuse", lambda **kw: FakeClient())
     monkeypatch.setattr(tracing, "propagate_attributes", fake_propagate)
-    tracing.trace_chat("u1", "hi", "small", False, 0.1, "yo", None)
-    attrs = [kw for k, kw in seen if k == "attrs"]
-    spans = [kw for k, kw in seen if k == "span"]
-    assert len(attrs) == 1 and len(spans) == 1
-    assert attrs[0]["trace_name"] == "chat"
-    assert attrs[0]["tags"] == ["tier:small", "cache:miss"]
-    assert attrs[0]["user_id"] == "u1"
-    assert attrs[0]["metadata"]["cache_hit"] == "False"
-    assert attrs[0]["metadata"]["tier"] == "small"
-    assert "router_threshold" in attrs[0]["metadata"]
+    return seen
+
+
+def test_trace_fields(monkeypatch):
+    monkeypatch.setenv("ROUTER_THRESHOLD", "0.5")
+    seen = _fake_sdk(monkeypatch)
+    tracing.trace_chat("u1", "hi", "small", False, 0.25, "yo", None)
+    assert seen["attrs"] == [dict(
+        user_id="u1", trace_name="chat", tags=["tier:small", "cache:miss"],
+        metadata={"tier": "small", "cache_hit": "False", "router_threshold": "0.5"})]
+    assert seen["span"] == [dict(
+        name="chat", input="hi", output="yo", level=None, status_message=None,
+        metadata={"latency_s": 0.25})]
+    assert len(seen["end"]) == 1 and isinstance(seen["end"][0], int)
+
+
+def test_trace_error_fields(monkeypatch):
+    seen = _fake_sdk(monkeypatch)
+    tracing.trace_chat(None, "hi", "large", False, 1.0, None, "boom")
+    assert seen["span"][0]["level"] == "ERROR" and seen["span"][0]["status_message"] == "boom"
+    assert seen["attrs"][0]["tags"] == ["tier:large", "cache:miss"]
 
 
 def test_chat_calls_trace_on_cache_hit(wired, monkeypatch):  # noqa: F811
@@ -75,3 +91,44 @@ def test_trace_failure_does_not_break_chat(wired, monkeypatch):  # noqa: F811
     install([_msg("first")])
     r = client.post("/chat", json={"text": "hello there", "use_tools": False})
     assert r.status_code == 200
+
+
+def _recorder(monkeypatch):
+    calls = []
+    monkeypatch.setattr(chat_app, "trace_chat", lambda **k: calls.append(k))
+    return calls
+
+
+def test_502_is_traced_as_error(wired, monkeypatch):  # noqa: F811
+    cache, install, client = wired
+    calls = _recorder(monkeypatch)
+    install([_msg(None)])
+    r = client.post("/chat", json={"text": "hello there", "use_tools": False})
+    assert r.status_code == 502
+    assert len(calls) == 1 and calls[0]["tier"] == "small" and calls[0]["error"]
+
+
+def test_pick_tier_exception_is_traced(wired, monkeypatch):  # noqa: F811
+    cache, install, client = wired
+    calls = _recorder(monkeypatch)
+
+    def boom(messages):
+        raise RuntimeError("router died")
+
+    monkeypatch.setattr(chat_app, "pick_tier", boom)
+    quiet = TestClient(chat_app.app, raise_server_exceptions=False)
+    assert quiet.post("/chat", json={"text": "hello there", "use_tools": False}).status_code == 500
+    assert len(calls) == 1 and "router died" in calls[0]["error"] and calls[0]["tier"] == "unrouted"
+
+
+def test_cache_check_exception_is_traced(wired, monkeypatch):  # noqa: F811
+    cache, install, client = wired
+    calls = _recorder(monkeypatch)
+
+    def boom(*a):
+        raise RuntimeError("cache down")
+
+    monkeypatch.setattr(chat_app, "cache_check", boom)
+    quiet = TestClient(chat_app.app, raise_server_exceptions=False)
+    assert quiet.post("/chat", json={"text": "hello there"}).status_code == 500
+    assert len(calls) == 1 and "cache down" in calls[0]["error"]

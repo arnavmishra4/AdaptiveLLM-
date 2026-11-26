@@ -126,19 +126,20 @@ def _trace(req, tier, cache_hit, started, reply, error):
 @app.post("/chat")
 async def chat(req: ChatRequest):
     started = time.perf_counter()
-    ns, ctx = namespace(req.user_id), context_hash(req.history)
-
-    cached = cache_check(req.text, ns, ctx)
-    if cached:
-        _trace(req, "cache", True, started, cached, None)
-        return _timed({"reply": cached, "model_used": "cache", "cache_hit": True}, started)
-
-    messages = req.history + [{"role": "user", "content": req.text}]
-    model_choice = req.tier_override or pick_tier(messages)
+    tier = req.tier_override or "unrouted"
     try:
-        return await _answer(req, messages, model_choice, ns, ctx, started)
+        ns, ctx = namespace(req.user_id), context_hash(req.history)
+        cached = cache_check(req.text, ns, ctx)
+        if cached:
+            tier = "cache"
+            _trace(req, tier, True, started, cached, None)
+            return _timed({"reply": cached, "model_used": "cache", "cache_hit": True}, started)
+
+        messages = req.history + [{"role": "user", "content": req.text}]
+        tier = req.tier_override or pick_tier(messages)
+        return await _answer(req, messages, tier, ns, ctx, started)
     except Exception as e:
-        _trace(req, model_choice, False, started, None, repr(e))
+        _trace(req, tier, False, started, None, repr(e))
         raise
 
 

@@ -10,17 +10,25 @@ Without keys, `router_app` tracing is a no-op. Leave the LiteLLM callbacks comme
 
 ## What gets recorded
 
-- `router_app`: one trace named `chat` per `/chat` call (cache hits included). Tags `tier:<small|medium|medium-eagle|large|cache>` and `cache:hit|miss`; `user_id` set; metadata `tier`, `cache_hit`, `router_threshold`; errors have level ERROR.
-- LiteLLM: one generation per model call with model, tokens, cost and latency.
+`router_app` records one trace named `chat` per `/chat` call, including cache hits and failures (errors are traced, then the HTTP response is unchanged).
+
+- Tags: `tier:<small|medium|medium-eagle|large|cache>` (`tier:unrouted` if it failed before routing) and `cache:hit|miss`.
+- `user_id` is set. Metadata: `tier`, `cache_hit`, `router_threshold` (strings).
+- The `chat` span's duration is the request latency, so Langfuse's trace latency is real. Errors carry level ERROR and the exception text as status message.
+- **Privacy:** the user's prompt text is sent to Langfuse as the trace input, and the reply as output.
+
+Once the LiteLLM callbacks are enabled (see above), each model call is also a generation with model, tokens, cost and latency.
 
 ## Widgets to create (Dashboards > New dashboard > Add widget)
 
-| Widget | View | Metric | Group by / filter | Chart |
-|---|---|---|---|---|
-| Cost by tier per day | Observations | Total cost | Group by `model`; time dimension day | Stacked bar |
-| p50 / p95 latency by tier | Observations | Latency p50 and p95 | Group by `model` | Line / bar |
-| Cache hit rate | Traces | Count | Filter tags contains `cache:hit`, divided by the count of all traces named `chat` (make two Count widgets, or one big-number each, and divide) | Big number |
-| Routing share by tier | Traces | Count | Filter name = `chat`; group by tag (`tier:*`) | Pie |
-| Error count | Observations | Count | Filter level = `ERROR` | Big number / bar |
+All widgets below use Traces unless noted, and only fields that are emitted.
 
-Notes: `model` is the LiteLLM-reported model name; for the self-hosted tiers it shows the underlying model (`Qwen/Qwen2.5-1.5B-Instruct`, `Qwen/Qwen3-8B`, `openai/gpt-oss-120b`), so map them to tiers when reading. Cache hits never reach LiteLLM, so they appear only in the Traces widgets (tier `cache`).
+| Widget | Metric | Filter / group by | Chart |
+|---|---|---|---|
+| p50 / p95 latency by tier | Latency p50 and p95 | Filter name = `chat`; group by tag (`tier:*`) | Bar |
+| Routing share by tier | Count | Filter name = `chat`; group by tag (`tier:*`) | Pie |
+| Cache hit rate | Count | Two big numbers: name = `chat` AND tag `cache:hit`, and name = `chat` (all). Rate = first / second | Big number |
+| Error count | Count | Filter name = `chat` AND level = ERROR (or Observations view, level = ERROR) | Big number |
+| Cost by tier per day | Total cost (Observations view) | Needs the LiteLLM callbacks enabled. Group by `model`; day granularity. Cost lives on the generations, not on `chat` traces, so tier is the underlying model name (`Qwen/Qwen2.5-1.5B-Instruct`, `Qwen/Qwen3-8B`, `openai/gpt-oss-120b`) | Stacked bar |
+
+Cache hits never reach LiteLLM, so they appear only in the trace widgets (tier `cache`) and cost nothing.

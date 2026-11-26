@@ -1,5 +1,6 @@
 """One Langfuse trace per /chat. A full no-op unless both keys are set."""
 import os
+import time
 
 from langfuse import Langfuse, propagate_attributes
 
@@ -23,12 +24,13 @@ def trace_chat(user_id, text, tier, cache_hit, latency_s, reply, error):
         tags=[f"tier:{tier}", f"cache:{'hit' if cache_hit else 'miss'}"],
         metadata=meta,
     ):
-        with _client.start_as_current_observation(
+        t0 = time.time_ns()
+        span = _client.start_observation(
             name="chat",
             input=text,
             output=reply,
             level="ERROR" if error else None,
             status_message=error,
             metadata={"latency_s": latency_s},
-        ):
-            pass
+        )
+        span.end(end_time=t0 + int(latency_s * 1e9))  # real duration, so latency widgets work
