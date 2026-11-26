@@ -67,10 +67,11 @@ def _tok_s(path):
     return statistics.median(vals) if vals else None
 
 
-def write_eagle_report(results_dir, unsupported_file="results/eagle_unsupported.txt"):
+def write_eagle_report(results_dir, unsupported_file="results/eagle_unsupported.txt", answers_dir=None):
     """Write <results_dir>/eagle.json from the medium / medium-eagle answers and the run_tier metrics sidecar."""
     d, unsupported = Path(results_dir), Path(unsupported_file)
-    with_f, without_f = d / "medium-eagle.jsonl", d / "medium.jsonl"
+    a = Path(answers_dir) if answers_dir else d
+    with_f, without_f = a / "answers_medium-eagle.jsonl", a / "answers_medium.jsonl"
     rep = {"supported": True, "acceptance_rate": None, "tok_s_with": None, "tok_s_without": None, "error": None}
     if unsupported.exists():
         rep.update(supported=False, error=unsupported.read_text().strip() or "unsupported")

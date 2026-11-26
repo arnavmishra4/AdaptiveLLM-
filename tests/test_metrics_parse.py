@@ -103,9 +103,9 @@ def _side(path, acc, dr):
 
 
 def test_write_eagle_report(tmp_path):
-    _ans(tmp_path / "medium.jsonl", "medium", 40)
-    _ans(tmp_path / "medium-eagle.jsonl", "medium-eagle", 70)
-    _side(tmp_path / "medium-eagle.jsonl", 60, 100)
+    _ans(tmp_path / "answers_medium.jsonl", "medium", 40)
+    _ans(tmp_path / "answers_medium-eagle.jsonl", "medium-eagle", 70)
+    _side(tmp_path / "answers_medium-eagle.jsonl", 60, 100)
     d = mp.write_eagle_report(tmp_path, unsupported_file=tmp_path / "nope.txt")
     j = json.loads((tmp_path / "eagle.json").read_text())
     assert j == d and j["supported"] is True and j["acceptance_rate"] == 0.6
@@ -113,7 +113,7 @@ def test_write_eagle_report(tmp_path):
 
 
 def test_eagle_missing_metrics_sets_error(tmp_path):
-    _ans(tmp_path / "medium-eagle.jsonl", "medium-eagle", 70)
+    _ans(tmp_path / "answers_medium-eagle.jsonl", "medium-eagle", 70)
     d = mp.write_eagle_report(tmp_path, unsupported_file=tmp_path / "nope.txt")
     assert d["supported"] is True and d["error"]
 
@@ -131,3 +131,11 @@ def test_stored_absurd_decode_tok_s_ignored(tmp_path):
     p.write_text(json.dumps({"latency_s": 1.01, "ttft_s": 1.0, "completion_tokens": 50, "decode_tok_s": 5000}) + "\n"
                  + json.dumps({"latency_s": 2.0, "ttft_s": 1.0, "completion_tokens": 30, "decode_tok_s": 30}) + "\n")
     assert mp._tok_s(p) == 30
+
+
+def test_eagle_report_reads_answers_dir(tmp_path):
+    ans = tmp_path / "test"; ans.mkdir()
+    _ans(ans / "answers_medium.jsonl", "medium", 40)
+    _ans(ans / "answers_medium-eagle.jsonl", "medium-eagle", 70)
+    d = mp.write_eagle_report(tmp_path, answers_dir=ans, unsupported_file=tmp_path / "nope.txt")
+    assert d["supported"] is True and (tmp_path / "eagle.json").exists()
