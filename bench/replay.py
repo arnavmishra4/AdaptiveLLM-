@@ -188,6 +188,9 @@ def main():
     prompts = _jsonl("data/test.jsonl")
     strategies = [s for s in STRATEGIES if has_eagle or s != "router_cache_eagle"]
     require_complete(prompts, answers, strategies)
+    from bench.grade import require_fresh
+    require_fresh("data/test.jsonl", {t: (res / f"answers_{t}.jsonl", res / "answers_large.jsonl",
+                                          res / f"graded_{t}.jsonl") for t in tiers})
     from router_app.classifier import TierRouter, build_text
     from router_app.prompted import route_prompted3, route_v1
 

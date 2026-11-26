@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from bench.data import build_datasets
-from bench.grade import grade_file
+from bench.grade import fresh_ids, grade_file
 from bench.label import ORDER, make_labels
 from bench.run_tier import is_done, run_tier
 
@@ -24,14 +24,13 @@ def _rows(path):
     return out
 
 
-def _complete(prompts, out, answers=None):
+def _complete(prompts, out, answers=None, ref=None):
     """One good row per prompt id. Answer files: is_done (error-free, not cut at the old cap).
-    Graded files (pass `answers`): a row per id whose stored answer ts matches the current answer row."""
+    Graded files (pass answers and ref): fresh_ids, i.e. stored answer and reference ts still match."""
     if answers is None:
         good = {r["id"] for r in _rows(out) if is_done(r)}
     else:
-        ts = {r["id"]: r.get("ts") for r in _rows(answers)}
-        good = {r["id"] for r in _rows(out) if r["id"] in ts and r.get("ats") == ts[r["id"]]}
+        good = fresh_ids(answers, ref, out)
     return {r["id"] for r in _rows(prompts)} <= good
 
 
@@ -42,8 +41,8 @@ def _ensure_train_used():
 
 
 def main():
-    def stage(name, prompts, out, fn, *a, answers=None, **kw):
-        if Path(prompts).exists() and _complete(prompts, out, answers):
+    def stage(name, prompts, out, fn, *a, answers=None, ref=None, **kw):
+        if Path(prompts).exists() and _complete(prompts, out, answers, ref):
             return
         print(f"stage {name}")
         fn(*a, **kw)
@@ -68,11 +67,12 @@ def main():
                 name = f"{split} grading {t}"
                 stage(name, prompts, f"{base}/graded_{t}.jsonl", grade_file, prompts,
                       f"{base}/answers_{t}.jsonl", f"{base}/answers_large.jsonl", f"{base}/graded_{t}.jsonl",
-                      answers=f"{base}/answers_{t}.jsonl")
+                      answers=f"{base}/answers_{t}.jsonl", ref=f"{base}/answers_large.jsonl")
             if split == "train" and not Path("data/labels.json").exists():
                 ids = {r["id"] for r in _rows(prompts)}
                 graded = {t: [r for r in _rows(f"{base}/graded_{t}.jsonl") if r["id"] in ids] for t in ORDER}
-                if all(_complete(prompts, f"{base}/graded_{t}.jsonl", f"{base}/answers_{t}.jsonl") for t in ORDER):
+                if all(_complete(prompts, f"{base}/graded_{t}.jsonl", f"{base}/answers_{t}.jsonl",
+                                                                     f"{base}/answers_large.jsonl") for t in ORDER):
                     name = "labels"
                     print("stage labels")
                     Path("data/labels.json").write_text(json.dumps(make_labels(graded), indent=1))

@@ -188,3 +188,20 @@ def test_v1default_strategy_uses_fixed_threshold():
     assert replay.replay("router_cache", d, 1)["cache_hit_rate"] == pytest.approx(0.1)
     assert replay.replay("router_cache_v1default", d, 1)["cache_hit_rate"] == pytest.approx(0.2)
     assert "router_cache_v1default" in replay.STRATEGIES and "router_cache_5pct" not in replay.STRATEGIES
+
+
+def test_cli_refuses_stale_graded(tmp_path, monkeypatch):
+    import json
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "results/test").mkdir(parents=True)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "results/cache_threshold.json").write_text(json.dumps({"threshold": 0.1, "threshold_5pct": 0.05}))
+    d = _data()
+    (tmp_path / "data/test.jsonl").write_text("\n".join(json.dumps(p) for p in d["prompts"]))
+    for t in ["small", "medium", "large"]:
+        (tmp_path / f"results/test/answers_{t}.jsonl").write_text("\n".join(json.dumps(r) for r in d["answers"][t].values()))
+        (tmp_path / f"results/test/graded_{t}.jsonl").write_text("")  # complete answers, nothing graded
+    monkeypatch.setattr("sys.argv", ["replay", "--date", "x"])
+    with pytest.raises(SystemExit) as e:
+        replay.main()
+    assert "graded" in str(e.value)

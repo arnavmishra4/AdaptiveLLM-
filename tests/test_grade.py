@@ -117,3 +117,39 @@ def test_grade_file_regrades_when_answer_rerun(tmp_path):
     g.grade_file(str(prompts), str(ans), str(ans), str(out))
     rows = [json.loads(l) for l in open(out)]
     assert len(rows) == 1 and rows[0]["pass"] is True and rows[0]["ats"] == 2.0
+
+
+def test_grade_file_regrades_when_reference_rerun_and_resets_fails(tmp_path):
+    prompts, ans, ref, out = (tmp_path / n for n in ("p.jsonl", "a.jsonl", "r.jsonl", "g.jsonl"))
+    prompts.write_text(json.dumps({"id": "q", "source": "gsm8k", "answer": "4", "messages": []}) + "\n")
+    ans.write_text(json.dumps({"id": "q", "tier": "small", "content": "4", "error": None, "ts": 1.0}) + "\n")
+    ref.write_text(json.dumps({"id": "q", "tier": "large", "content": "4", "error": None, "ts": 1.0}) + "\n")
+    g.grade_file(str(prompts), str(ans), str(ref), str(out))
+    assert json.loads(open(out).read())["rts"] == 1.0
+    ref.write_text(json.dumps({"id": "q", "tier": "large", "content": "4", "error": None, "ts": 7.0}) + "\n")
+    Path(str(out) + ".fails").write_text(json.dumps({"q": 2}))
+    g.grade_file(str(prompts), str(ans), str(ref), str(out))
+    rows = [json.loads(l) for l in open(out)]
+    assert len(rows) == 1 and rows[0]["rts"] == 7.0
+    assert json.loads(Path(str(out) + ".fails").read_text()) == {}
+
+
+def _stage_graded(tmp_path, ats=1.0):
+    ans, gr, pr = tmp_path / "a.jsonl", tmp_path / "g.jsonl", tmp_path / "p.jsonl"
+    pr.write_text('{"id": "a"}\n{"id": "b"}\n')
+    ans.write_text("".join(json.dumps({"id": i, "error": None, "ts": 1.0}) + "\n" for i in "ab"))
+    gr.write_text(json.dumps({"id": "a", "pass": True, "ats": ats, "rts": 1.0}) + "\n")
+    return pr, ans, gr
+
+
+def test_require_fresh_refuses_missing_or_stale(tmp_path):
+    import pytest
+    pr, ans, gr = _stage_graded(tmp_path)
+    with pytest.raises(SystemExit) as e:  # "b" has no graded row
+        g.require_fresh(str(pr), {"small": (str(ans), str(ans), str(gr))})
+    assert "small" in str(e.value) and "1" in str(e.value)
+    gr.write_text("".join(json.dumps({"id": i, "pass": True, "ats": 0.5, "rts": 1.0}) + "\n" for i in "ab"))
+    with pytest.raises(SystemExit):  # stale
+        g.require_fresh(str(pr), {"small": (str(ans), str(ans), str(gr))})
+    gr.write_text("".join(json.dumps({"id": i, "pass": True, "ats": 1.0, "rts": 1.0}) + "\n" for i in "ab"))
+    g.require_fresh(str(pr), {"small": (str(ans), str(ans), str(gr))})

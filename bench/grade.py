@@ -78,23 +78,51 @@ def _read(path):
     return out
 
 
+def _ref(path):
+    return {r["id"]: r for r in _read(path) if r.get("error") is None}
+
+
+def fresh_ids(answers_path, reference_path, graded_path):
+    """Graded ids whose stored answer ts (ats) and reference ts (rts) match the current answer/reference rows."""
+    ats = {a["id"]: a.get("ts") for a in _read(answers_path)}
+    ref = _ref(reference_path)
+    return {r["id"] for r in _read(graded_path)
+            if r["id"] in ats and r.get("ats") == ats[r["id"]]
+            and r.get("rts") == (ref[r["id"]].get("ts") if r["id"] in ref else None)}
+
+
+def require_fresh(prompts_path, tiers):
+    """tiers: {name: (answers, reference, graded)}. Refuse unless every prompt id has a fresh graded row."""
+    ids = {p["id"] for p in _read(prompts_path)}
+    bad = []
+    for t, (a, r, g) in tiers.items():
+        miss = sorted(ids - fresh_ids(a, r, g))
+        if miss:
+            bad.append(f"{t}: {len(miss)} ids missing or stale (e.g. {miss[0]})")
+    if bad:
+        raise SystemExit("graded files incomplete or stale, regrade first (python -m bench.pipeline): " + "; ".join(bad))
+
+
 def grade_file(prompts_path, answers_path, reference_answers_path, out_path, client=None,
                rpm=25, tpm=7000, sleep=time.sleep, clock=time.monotonic):
     """Append {"id","tier","pass"} per answered id; resumable, stops (SystemExit) on repeated rate limits."""
     prompts = {p["id"]: p for p in _read(prompts_path)}
-    ref = {r["id"]: r for r in _read(reference_answers_path) if r.get("error") is None}
+    ref = _ref(reference_answers_path)
     out = Path(out_path)
+    fails_path = Path(str(out_path) + ".fails")  # unparseable-verdict count per id, across runs
+    fails = json.loads(fails_path.read_text()) if fails_path.exists() else {}
     graded = _read(out_path)
-    ats = {a["id"]: a.get("ts") for a in _read(answers_path)}
-    # a graded row is stale if its answer was re-run since (stored answer ts differs): drop it and re-grade
-    keep = [r for r in graded if r.get("ats") == ats.get(r["id"])]
-    if len(keep) != len(graded):
+    fresh = fresh_ids(answers_path, reference_answers_path, out_path)
+    keep = [r for r in graded if r["id"] in fresh]
+    if len(keep) != len(graded):  # stale (answer or reference re-run): drop the row and its fail count, re-grade
         tmp = Path(str(out_path) + ".tmp")
         tmp.write_text("".join(json.dumps(r) + "\n" for r in keep))
         os.replace(tmp, out)
-    done = {r["id"] for r in keep}
-    fails_path = Path(str(out_path) + ".fails")  # unparseable-verdict count per id, across runs
-    fails = json.loads(fails_path.read_text()) if fails_path.exists() else {}
+        for r in graded:
+            if r["id"] not in fresh:
+                fails.pop(r["id"], None)
+        fails_path.write_text(json.dumps(fails))
+    done = fresh
     out.parent.mkdir(parents=True, exist_ok=True)
     last, window = None, deque()
     with out.open("a") as f:
@@ -147,7 +175,8 @@ def grade_file(prompts_path, answers_path, reference_answers_path, out_path, cli
                         continue
                     note = "judge_unparseable"
                     ok = False
-            row = {"id": a["id"], "tier": a["tier"], "pass": ok, "ats": a.get("ts")}
+            row = {"id": a["id"], "tier": a["tier"], "pass": ok, "ats": a.get("ts"),
+                   "rts": ref[a["id"]].get("ts") if a["id"] in ref else None}
             if note:
                 row["note"] = note
             f.write(json.dumps(row) + "\n")

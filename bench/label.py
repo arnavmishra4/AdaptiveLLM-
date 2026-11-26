@@ -12,5 +12,9 @@ def make_labels(graded_by_tier):
 
 
 if __name__ == "__main__":
+    from bench.grade import require_fresh
+    base = "results/labels"
+    require_fresh("data/train_used.jsonl", {t: (f"{base}/answers_{t}.jsonl", f"{base}/answers_large.jsonl",
+                                                f"{base}/graded_{t}.jsonl") for t in ORDER})
     g = {t: [json.loads(l) for l in open(f"results/labels/graded_{t}.jsonl")] for t in ORDER}
     Path("data/labels.json").write_text(json.dumps(make_labels(g), indent=1))
