@@ -41,7 +41,7 @@ def extract_choice(text):
 
 def grade_exact(prompt_row, answer_row):
     c = answer_row.get("content")
-    if c is None:
+    if _blank(c):
         return False
     if prompt_row["source"] == "gsm8k":
         got = extract_number(c)
@@ -49,8 +49,12 @@ def grade_exact(prompt_row, answer_row):
     return extract_choice(c) == prompt_row["answer"]
 
 
+def _blank(content):
+    return content is None or not content.strip()
+
+
 def judge_open(prompt_row, answer_row, reference_row, client):
-    if answer_row.get("content") is None:
+    if _blank(answer_row.get("content")):
         return False
     if answer_row["tier"] == "large":
         return True
@@ -81,17 +85,20 @@ def grade_file(prompts_path, answers_path, reference_answers_path, out_path, cli
     ref = {r["id"]: r for r in _read(reference_answers_path) if r.get("error") is None}
     done = {r["id"] for r in _read(out_path)}
     out = Path(out_path)
+    fails_path = Path(str(out_path) + ".fails")  # unparseable-verdict count per id, across runs
+    fails = json.loads(fails_path.read_text()) if fails_path.exists() else {}
     out.parent.mkdir(parents=True, exist_ok=True)
     last, window = None, deque()
     with out.open("a") as f:
         for a in _read(answers_path):
+            note = None
             p = prompts.get(a["id"])
             if p is None or a.get("error") is not None or a["id"] in done:
                 continue
             if p["source"] in ("gsm8k", "mmlu"):
                 ok = grade_exact(p, a)
-            elif a.get("content") is None or a["tier"] == "large":
-                ok = a.get("content") is not None
+            elif _blank(a.get("content")) or a["tier"] == "large":
+                ok = not _blank(a.get("content"))
             elif a["id"] not in ref:
                 continue  # no reference yet; graded on a later run
             else:
@@ -125,6 +132,15 @@ def grade_file(prompts_path, answers_path, reference_answers_path, out_path, cli
                         ok = None
                         break
                 if ok is None:
-                    continue
-            f.write(json.dumps({"id": a["id"], "tier": a["tier"], "pass": ok}) + "\n")
+                    fails[a["id"]] = fails.get(a["id"], 0) + 1
+                    fails_path.write_text(json.dumps(fails))
+                    if fails[a["id"]] < 3:
+                        print(f"unparseable judge verdict for {a['id']} ({fails[a['id']]}/3)")
+                        continue
+                    note = "judge_unparseable"
+                    ok = False
+            row = {"id": a["id"], "tier": a["tier"], "pass": ok}
+            if note:
+                row["note"] = note
+            f.write(json.dumps(row) + "\n")
             f.flush()
