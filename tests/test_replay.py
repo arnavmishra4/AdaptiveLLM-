@@ -88,3 +88,45 @@ def test_summary_columns(tmp_path):
                              "cost_lo", "cost_hi", "p50_s", "p95_s", "latency_kind", "cache_hit_rate",
                              "cache_false_hit_rate"]
     assert len(rows) == 4
+
+
+def test_errored_selfhosted_row_counts_in_cost_and_latency():
+    d = _data()
+    d["answers"]["small"]["p0"].update(error="boom", content=None)
+    d["passes"]["small"]["p0"] = False
+    r = replay.replay("always_small", d, 1)
+    assert r["accuracy"] == pytest.approx(0.9)
+    # latencies 1..10 with p0's 1.0 s kept; cost is 10 rows at $1/s-ish prices, so all 10 are billed
+    assert r["p50_s"] == pytest.approx(np.percentile(np.arange(1, 11), 50))
+    assert r["cost_per_1k"] == pytest.approx(sum(range(1, 11)) / 10 * 1000)
+
+
+def test_cache_overhead_added_to_every_request():
+    base = replay.replay("router_cache", _data(), 1)
+    r = replay.replay("router_cache", _data(), 1, cache_overhead_s=0.5)
+    assert r["p50_s"] == pytest.approx(base["p50_s"] + 0.5)
+    assert r["p95_s"] == pytest.approx(base["p95_s"] + 0.5)
+    # always_small has no cache, so the overhead must not leak in
+    assert replay.replay("always_small", _data(), 1, cache_overhead_s=0.5) == replay.replay("always_small", _data(), 1)
+
+
+def test_routing_overhead_added():
+    base = replay.replay("prompted_v1", _data(), 1)
+    r = replay.replay("prompted_v1", _data(), 1, routing_overhead_s={"prompted_v1": 2.0})
+    assert r["p50_s"] == pytest.approx(base["p50_s"] + 2.0)
+    assert replay.replay("router", _data(), 1, routing_overhead_s={"prompted_v1": 2.0}) == replay.replay("router", _data(), 1)
+
+
+def test_errored_original_is_a_miss():
+    d = _data()
+    d["answers"]["small"]["p0"].update(error="boom", content=None)
+    d["passes"]["small"]["p0"] = False
+    r = replay.replay("router_cache", d, 1)
+    assert r["cache_hit_rate"] == 0.0
+    assert r["accuracy"] == pytest.approx(0.9)  # p8 served by small, which passes
+
+
+def test_latency_kind_is_computed(tmp_path):
+    out = tmp_path / "s.csv"
+    replay.write_summary(_data(), out, concurrencies=(1,), strategies=["always_small"])
+    assert next(csv.DictReader(out.open()))["latency_kind"] == "computed"

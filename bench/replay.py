@@ -13,7 +13,7 @@ from bench.grade import grade_exact
 
 STRATEGIES = ["always_small", "always_medium", "always_large", "random", "prompted_v1", "prompted_3tier",
               "router", "router_cache", "router_cache_eagle"]
-LATENCY_KIND = "replayed"  # saved per-request latencies, not a live run
+LATENCY_KIND = "computed"  # saved per-request latencies plus measured overheads, not a live run
 COLUMNS = ["strategy", "concurrency", "accuracy", "accuracy_lo", "accuracy_hi", "cost_per_1k", "cost_lo",
            "cost_hi", "p50_s", "p95_s", "latency_kind", "cache_hit_rate", "cache_false_hit_rate"]
 
@@ -53,7 +53,7 @@ def _choose(strategy, data, rng):
     return tiers
 
 
-def replay(strategy, data, concurrency, seed=7):
+def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_overhead_s=None):
     prompts, answers, passes = data["prompts"], data["answers"], data["passes"]
     rng = random.Random(seed)
     tiers = _choose(strategy, data, rng)
@@ -66,28 +66,32 @@ def replay(strategy, data, concurrency, seed=7):
         index = {p["id"]: i for i, p in enumerate(prompts)}
     ok, costs, lats, share = [], [], [], {}
     hits = false_hits = 0
+    extra = (routing_overhead_s or {}).get(strategy, 0.0) + (cache_overhead_s if use_cache else 0.0)
     for i, (p, t) in enumerate(zip(prompts, tiers)):
         orig = p.get("repeat_of")
-        if use_cache and orig in served and index[orig] < i and \
+        orig_row = served[orig][1] if orig in served else None
+        if use_cache and orig_row is not None and orig_row.get("error") is None and index[orig] < i and \
                 1 - float(vecs[i] @ vecs[index[orig]]) < data["cache_threshold"]:
-            row = served[orig][1]
-            passed = grade_exact(p, row) if p["source"] in ("gsm8k", "mmlu") else passes[served[orig][0]][orig]
+            passed = grade_exact(p, orig_row) if p["source"] in ("gsm8k", "mmlu") else passes[served[orig][0]][orig]
             hits += 1
             false_hits += not passed
             ok.append(passed)
             costs.append(0.0)
-            lats.append(0.0)  # ponytail: embed lookup time ignored; measure it if cache latency matters
+            lats.append(extra)  # a hit costs only the routing and cache lookup time
             share["cache"] = share.get("cache", 0) + 1
             continue
         row = answers[t].get(p["id"])
         served[p["id"]] = (t, row)
         share[t] = share.get(t, 0) + 1
-        if row is None or row.get("error") is not None:
-            ok.append(False)  # no usable answer: counts wrong, unbilled, no latency
+        if row is None:  # never answered: wrong, no model cost or latency, overhead still paid
+            ok.append(False)
+            costs.append(0.0)
+            lats.append(extra)
             continue
-        ok.append(bool(passes[t].get(p["id"], False)))
+        failed = row.get("error") is not None
+        ok.append(False if failed else bool(passes[t].get(p["id"], False)))
         costs.append(request_cost(row, t, concurrency, data["prices"]))
-        lats.append(row["latency_s"])
+        lats.append((row.get("latency_s") or 0.0) + extra)
     n = len(prompts)
     lo, hi = wilson(sum(ok), n)
     k = [c * 1000 for c in costs]
@@ -100,14 +104,14 @@ def replay(strategy, data, concurrency, seed=7):
             "cache_hit_rate": hits / n, "cache_false_hit_rate": false_hits / hits if hits else 0.0}
 
 
-def write_summary(data, out_path, concurrencies=(1, 8), strategies=STRATEGIES):
+def write_summary(data, out_path, concurrencies=(1, 8), strategies=STRATEGIES, cache_overhead_s=0.0, routing_overhead_s=None):
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", newline="") as f:
         w = csv.DictWriter(f, COLUMNS)
         w.writeheader()
         for s in strategies:
             for c in concurrencies:
-                r = replay(s, data, c)
+                r = replay(s, data, c, cache_overhead_s=cache_overhead_s, routing_overhead_s=routing_overhead_s)
                 w.writerow({"strategy": s, "concurrency": c, "accuracy": r["accuracy"],
                             "accuracy_lo": r["accuracy_ci"][0], "accuracy_hi": r["accuracy_ci"][1],
                             "cost_per_1k": r["cost_per_1k"], "cost_lo": r["cost_ci"][0], "cost_hi": r["cost_ci"][1],
@@ -152,7 +156,12 @@ def main():
 
     def memo(fn):  # real routers run once per prompt, not once per replay
         seen = {}
-        return lambda p: seen.setdefault(p["id"], fn(p)) if p["id"] not in seen else seen[p["id"]]
+
+        def call(p):
+            if p["id"] not in seen:
+                seen[p["id"]] = fn(p)
+            return seen[p["id"]]
+        return call
 
     data = {"prompts": prompts, "answers": answers, "passes": passes,
             "prices": yaml.safe_load(open("bench/prices.yaml")), "cache_threshold": threshold, "embed": qwen_embed,
@@ -160,7 +169,23 @@ def main():
                       "prompted_3tier": memo(lambda p: route_prompted3(build_text(p["messages"]))),
                       "router": memo(lambda p: router.route(p["messages"]))}}
     strategies = [s for s in STRATEGIES if has_eagle or s != "router_cache_eagle"]
-    write_summary(data, Path(f"results/{a.date}/summary.csv"), strategies=strategies)
+    import time
+
+    def mean_s(fn, items):
+        t0 = time.perf_counter()
+        for x in items:
+            fn(x)
+        return (time.perf_counter() - t0) / len(items)
+
+    texts = [build_text(p["messages"]) for p in prompts]
+    cache_oh = mean_s(lambda t: qwen_embed([t]), texts[:20]) + 0.002  # + fixed Redis lookup allowance
+    router_oh = mean_s(lambda p: router.route(p["messages"]), prompts[:50])
+    routing = {"router": router_oh, "router_cache": router_oh, "router_cache_eagle": router_oh,
+               "prompted_v1": mean_s(route_v1, texts[:20]), "prompted_3tier": mean_s(route_prompted3, texts[:20])}
+    out = Path(f"results/{a.date}")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "overheads.json").write_text(json.dumps({"cache_overhead_s": cache_oh, "routing_overhead_s": routing}, indent=2))
+    write_summary(data, out / "summary.csv", strategies=strategies, cache_overhead_s=cache_oh, routing_overhead_s=routing)
 
 
 if __name__ == "__main__":
