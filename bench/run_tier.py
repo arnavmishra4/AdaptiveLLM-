@@ -1,0 +1,97 @@
+"""Resumable benchmark runner: one tier, one prompt file, appends rows to a jsonl."""
+import argparse
+import json
+import os
+import time
+from collections import deque
+from pathlib import Path
+
+import openai
+
+
+def _client():
+    return openai.OpenAI(base_url="http://localhost:4000", api_key=os.environ["LITELLM_MASTER_KEY"],
+                         timeout=120, max_retries=0)
+
+
+def _ask(client, tier, messages):
+    t0 = time.perf_counter()
+    ttft, parts, usage = None, [], None
+    stream = client.chat.completions.create(
+        model=tier, messages=messages, max_tokens=300, temperature=0,
+        stream=True, stream_options={"include_usage": True})
+    for ch in stream:
+        if ch.choices and ch.choices[0].delta.content:
+            if ttft is None:
+                ttft = time.perf_counter() - t0
+            parts.append(ch.choices[0].delta.content)
+        if ch.usage:
+            usage = ch.usage
+    return {"content": "".join(parts), "latency_s": time.perf_counter() - t0, "ttft_s": ttft,
+            "prompt_tokens": usage.prompt_tokens if usage else None,
+            "completion_tokens": usage.completion_tokens if usage else None}
+
+
+def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, sleep=time.sleep, clock=time.monotonic):
+    client = client or _client()
+    prompts = [json.loads(l) for l in open(prompts_path)]
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    done = {json.loads(l)["id"] for l in open(out)} if out.exists() else set()  # errored rows count as done
+    todo = [p for p in prompts if p["id"] not in done]
+    if warmup and todo:
+        try:
+            _ask(client, tier, [{"role": "user", "content": "Say hi."}])
+        except Exception:
+            pass
+    last, window = None, deque()  # window: (time, tokens) within the last 60 s
+    with out.open("a") as f:
+        for p in todo:
+            est = sum(len(m["content"]) for m in p["messages"]) // 4 + 300
+            while True:
+                now = clock()
+                while window and now - window[0][0] >= 60:
+                    window.popleft()
+                wait = max(0, last + 60 / rpm - now) if last is not None else 0
+                if window and sum(t for _, t in window) + est > tpm:
+                    wait = max(wait, window[0][0] + 60 - now)
+                if wait <= 0:
+                    break
+                sleep(wait)
+            last = clock()
+            row = {"id": p["id"], "tier": tier, "content": None, "latency_s": None, "ttft_s": None,
+                   "prompt_tokens": None, "completion_tokens": None, "ts": time.time(), "error": None}
+            rate_tries, timeouts = 0, 0
+            while True:
+                try:
+                    row.update(_ask(client, tier, p["messages"]))
+                    break
+                except openai.RateLimitError:
+                    rate_tries += 1
+                    if rate_tries >= 5:
+                        f.flush()
+                        raise SystemExit(f"rate limit (or daily cap) after 5 tries; rerun to resume ({out_path})")
+                    sleep(2 ** (rate_tries - 1))
+                except openai.APITimeoutError as e:
+                    timeouts += 1
+                    if timeouts > 1:
+                        row["error"] = repr(e)
+                        break
+                except Exception as e:
+                    row["error"] = repr(e)
+                    break
+            window.append((clock(), (row["prompt_tokens"] or 0) + (row["completion_tokens"] or 0) or est))
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--prompts", required=True)
+    ap.add_argument("--tier", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--rpm", type=int, required=True)
+    ap.add_argument("--tpm", type=int, required=True)
+    ap.add_argument("--no-warmup", action="store_true")
+    a = ap.parse_args()
+    run_tier(a.prompts, a.tier, a.out, a.rpm, a.tpm, warmup=not a.no_warmup)
