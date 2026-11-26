@@ -1,24 +1,35 @@
 model_list:
-  - model_name: cloud-glm
-    litellm_params:
-      model: openai/zai-org/GLM-5.3:novita
-      api_base: https://router.huggingface.co/v1
-      api_key: os.environ/HF_TOKEN
-      tpm: 100000
-      rpm: 1000
-  - model_name: local-model
+  - model_name: small
     litellm_params:
       model: openai/Qwen/Qwen2.5-1.5B-Instruct
-      api_base: http://vllm:8000/v1
-      api_key: dummy
+      api_base: os.environ/SMALL_URL
+      api_key: os.environ/VLLM_API_KEY
+  - model_name: medium
+    litellm_params:
+      model: openai/Qwen/Qwen3-8B
+      api_base: os.environ/MEDIUM_URL
+      api_key: os.environ/VLLM_API_KEY
+      extra_body: {"chat_template_kwargs": {"enable_thinking": false}}
+  - model_name: medium-eagle
+    litellm_params:
+      model: openai/Qwen/Qwen3-8B
+      api_base: os.environ/MEDIUM_EAGLE_URL
+      api_key: os.environ/VLLM_API_KEY
+      extra_body: {"chat_template_kwargs": {"enable_thinking": false}}
+  - model_name: large
+    litellm_params:
+      model: groq/llama-3.3-70b-versatile
+      api_key: os.environ/GROQ_API_KEY
 
 router_settings:
   fallbacks:
-    - {"cloud-glm": ["local-model"]}
-    - {"local-model": ["cloud-glm"]}
+    - {"small": ["medium", "large"]}
+    - {"medium": ["large"]}
+    - {"large": ["medium"]}
 
 litellm_settings:
   max_parallel_requests: 100
+  request_timeout: 600
   callbacks: ["prometheus"]
 
 general_settings:
