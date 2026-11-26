@@ -8,6 +8,7 @@ if [ ! -f bench/pipeline.py ]; then
   echo "pipeline not built yet; nothing to do"
   exit 0
 fi
+set -a; . ./.env; set +a
 open -ga OrbStack
 for i in {1..30}; do docker info >/dev/null 2>&1 && break; sleep 2; done
 docker compose up -d litellm-proxy >/dev/null 2>&1
