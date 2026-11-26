@@ -8,6 +8,8 @@ from pathlib import Path
 
 import openai
 
+from bench import metrics_parse
+
 
 def _client():
     return openai.OpenAI(base_url="http://localhost:4000", api_key=os.environ["LITELLM_MASTER_KEY"],
@@ -32,7 +34,18 @@ def _ask(client, tier, messages):
             "completion_tokens": usage.completion_tokens if usage else None}
 
 
-def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, sleep=time.sleep, clock=time.monotonic):
+def _snap(fetch, tier):
+    """Spec-decode counters for a self-hosted tier; never raises (metrics are optional)."""
+    try:
+        text = fetch(tier)
+        return metrics_parse.parse_spec_decode(text) if text else {}
+    except Exception as e:
+        print(f"metrics snapshot failed for {tier}: {e!r}")
+        return {}
+
+
+def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, sleep=time.sleep, clock=time.monotonic,
+             metrics_fetch=metrics_parse.fetch_metrics):
     client = client or _client()
     prompts = [json.loads(l) for l in open(prompts_path)]
     out = Path(out_path)
@@ -53,6 +66,7 @@ def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, s
             _ask(client, tier, [{"role": "user", "content": "Say hi."}])
         except Exception:
             pass
+    before = _snap(metrics_fetch, tier)
     last, window = None, deque()  # window: (time, tokens) within the last 60 s
     with out.open("a") as f:
         for p in todo:
@@ -95,8 +109,14 @@ def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, s
                     row["error"] = repr(e)
                     break
             window.append((clock(), (row["prompt_tokens"] or 0) + (row["completion_tokens"] or 0) or est))
+            c, lat, tt = row["completion_tokens"], row["latency_s"], row["ttft_s"]
+            row["decode_tok_s"] = c / (lat - tt) if c and lat and tt is not None and lat > tt else None
             f.write(json.dumps(row) + "\n")
             f.flush()
+    after = _snap(metrics_fetch, tier)
+    if before and after:
+        Path(str(out) + ".metrics.json").write_text(json.dumps(
+            {"before": before, "after": after, "delta": metrics_parse.spec_delta(before, after)}))
 
 
 if __name__ == "__main__":
