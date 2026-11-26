@@ -109,17 +109,20 @@ def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_ov
 
 def write_summary(data, out_path, concurrencies=(1, 8), strategies=STRATEGIES, cache_overhead_s=0.0, routing_overhead_s=None):
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    shares = {}
     with open(out_path, "w", newline="") as f:
         w = csv.DictWriter(f, COLUMNS)
         w.writeheader()
         for s in strategies:
             for c in concurrencies:
                 r = replay(s, data, c, cache_overhead_s=cache_overhead_s, routing_overhead_s=routing_overhead_s)
+                shares[s] = r["routing_share"]  # same at every concurrency
                 w.writerow({"strategy": s, "concurrency": c, "accuracy": r["accuracy"],
                             "accuracy_lo": r["accuracy_ci"][0], "accuracy_hi": r["accuracy_ci"][1],
                             "cost_per_1k": r["cost_per_1k"], "cost_lo": r["cost_ci"][0], "cost_hi": r["cost_ci"][1],
                             "p50_s": r["p50_s"], "p95_s": r["p95_s"], "latency_kind": LATENCY_KIND,
                             "cache_hit_rate": r["cache_hit_rate"], "cache_false_hit_rate": r["cache_false_hit_rate"]})
+    (Path(out_path).parent / "routing_share.json").write_text(json.dumps(shares, indent=2))
 
 
 def measure_overheads(embed, route, route_v1, route_v3, prompts):

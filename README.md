@@ -1,17 +1,8 @@
 # AdaptiveLLM
 
-Cost-aware, self-hosted LLM inference infrastructure. AdaptiveLLM routes each request to an appropriate local or cloud model, serves repeat and near-duplicate prompts from a semantic cache, and gives models access to MCP tools when needed.
+A cost-aware LLM gateway. Each request is routed to the cheapest tier that can answer it (small and medium self-hosted vLLM models on Modal, or a large model on Groq), repeat prompts can be served from a semantic cache, and models can call MCP tools. The repo also contains the benchmark that measures whether this saves money without losing accuracy.
 
-> **Status:** an experimental, GPU-oriented reference implementation. It is designed to be run locally with Docker Compose and an NVIDIA GPU.
-
-## What it does
-
-- **Routes by task complexity.** A small local Qwen router selects `local-model` for inexpensive, straightforward work or `cloud-glm` for more demanding requests.
-- **Serves a local model through vLLM.** The local inference path is exposed through an OpenAI-compatible API.
-- **Uses LiteLLM as a gateway.** The `small`, `medium` and `medium-eagle` vLLM tiers on Modal and the `large` Groq tier are available behind one interface, with configured fallbacks.
-- **Caches semantically similar requests.** Prompts are embedded with `Qwen/Qwen3-Embedding-0.6B` and stored in Redis Stack's vector index; cache entries expire after one hour.
-- **Supports tool calls over MCP.** The router service fetches tools from an MCP server and can execute a web-search tool through SerpAPI.
-- **Exposes operational endpoints.** Prometheus, Grafana, and NVIDIA DCGM Exporter are included in the Compose stack.
+> **Status:** experimental reference implementation. A GPU is optional (the `gpu` Compose profile runs vLLM locally); the default path uses Modal and Groq.
 
 ## Architecture
 
@@ -19,98 +10,52 @@ Cost-aware, self-hosted LLM inference infrastructure. AdaptiveLLM routes each re
 Client
   |
   v
-router_app :8080
+router_app :8080  (trained tier router, X-Server-Time header)
   |-- semantic-cache :8090 --> Redis Stack :6379
-  |       | cache hit: return saved response
+  |       | hit: return saved response
   |
-  |-- Qwen router --> local-model or cloud-glm
+  |-- tier router --> small | medium | medium-eagle | large
   |                         |
   |                         v
-  |                  LiteLLM :4000
-  |                   |              |
-  |                   v              v
-  |        vLLM tiers on Modal    Groq (large)
+  |                  LiteLLM :4000 (fallbacks in config.yaml)
+  |                   |                      |
+  |                   v                      v
+  |        Modal vLLM: small,          Groq: large
+  |        medium, medium-eagle        (gpt-oss-120b)
   |
   `-- MCP tools :8095 --> SerpAPI web search
 
-Prometheus :9090 <-- vLLM / LiteLLM / DCGM Exporter --> Grafana :3000
+Prometheus :9090 <-- vLLM / LiteLLM --> Grafana :3000
 ```
-
-## Services
-
-| Service | Purpose | Port |
-| --- | --- | --- |
-| `router_app` | Chat API, routing, cache orchestration, and tool-call loop | `8080` |
-| `vllm` | Local OpenAI-compatible model serving | `8000` |
-| `litellm-proxy` | Unified local/cloud model gateway | `4000` |
-| `semantic-cache` | Embedding-based cache API | `8090` |
-| `redis` | Redis Stack vector store | `6379` |
-| `tools` | MCP tool server | `8095` |
-| `prometheus` | Metrics collection | `9090` |
-| `grafana` | Metrics visualization | `3000` |
-| `nvidia-exporter` | GPU metrics exporter | `9835` |
 
 ## Prerequisites
 
 - Docker Desktop or Docker Engine with Docker Compose v2
-- NVIDIA GPU, current NVIDIA driver, and NVIDIA Container Toolkit
-- A Hugging Face token with access to the selected model(s)
+- A Modal account (self-hosted tiers) and a Groq API key (large tier)
+- A Hugging Face token with access to the selected models
 - A SerpAPI key if you want web-search tool calls
-- Enough disk space for the Qwen router, embedding model, and the model served by vLLM
+- Optional: an NVIDIA GPU with the NVIDIA Container Toolkit, only for `docker compose --profile gpu`
 
 ## Quick start
 
-1. Clone the repository and enter it.
+1. Clone and enter the repo.
 
    ```bash
    git clone https://github.com/arnavmishra4/AdaptiveLLM.git
    cd AdaptiveLLM
    ```
 
-2. Create a `.env` file. It is intentionally ignored by Git.
+2. Deploy the Modal tiers and fill `.env` as described in the next section.
 
-   ```dotenv
-   # Absolute path to a writable directory used for Hugging Face model downloads
-   HF_CACHE_PATH=/absolute/path/to/hf-cache
-
-   # Required for gated/private Hugging Face models and the cloud gateway
-   HF_TOKEN=your_huggingface_token
-
-   # Model served by vLLM
-   MODEL_NAME=Qwen/Qwen2.5-1.5B-Instruct
-
-   # Required only for the MCP web-search tool
-   SERP_API=your_serpapi_key
-   ```
-
-3. Start the stack.
+3. Start the gateway and send a request.
 
    ```bash
-   docker compose up --build
+   docker compose up -d
+   curl -X POST http://localhost:8080/chat -H "Content-Type: application/json" \
+     -d '{"text":"Summarize the benefits of semantic caching.","use_tools":false}'
    ```
 
-   The first run downloads several models and can take a while. Follow startup logs with:
-
-   ```bash
-   docker compose logs -f router_app vllm semantic-cache
-   ```
-
-4. Send a request once the services are healthy.
-
-   ```bash
-   curl -X POST http://localhost:8080/chat \
-     -H "Content-Type: application/json" \
-     -d '{"text":"Summarize the benefits of semantic caching."}'
-   ```
-
-   Example response:
-
-   ```json
-   {
-     "reply": "...",
-     "model_used": "local-model"
-   }
-   ```
+   The response has `reply`, `model_used` and `cache_hit`; the `X-Server-Time` header is the server-side seconds.
 
 ## Deploy the self-hosted tiers on Modal
 
@@ -181,16 +126,60 @@ curl http://localhost:8090/health
 
 ## Routing and caching
 
-The router uses `Qwen/Qwen3-0.6B` with a constrained prompt that returns one of two model names:
+A trained router (embeddings truncated to 96 tokens) picks `small`, `medium` or `large`; `medium-eagle` is the medium model with EAGLE-3 speculative decoding, benchmarked as its own strategy. Before routing, `router_app` checks the semantic cache (Redis vector index, one-hour expiry) with the cosine-distance threshold from `results/cache_threshold.json`. LiteLLM fallbacks are set in `config.yaml`.
 
-| Choice | Best for |
-| --- | --- |
-| `local-model` | Simple writing, summarization, formatting, basic coding, and classification |
-| `cloud-glm` | Multi-step analysis, research synthesis, current information, and high-accuracy tasks |
+## Results
 
-Before routing, AdaptiveLLM checks Redis for the closest prompt embedding. A result with cosine distance below `0.15` is returned directly; otherwise the completed response is cached for 3,600 seconds.
+Source: results/PENDING/
 
-LiteLLM fallbacks are configured in `config.yaml`: if one backend is unavailable, it can fall back to the other.
+Results pending: benchmark run in progress.
+
+### Cost and quality by strategy
+
+Pending.
+
+### EAGLE-3
+
+Pending.
+
+### Semantic cache
+
+Pending.
+
+### Router accuracy and latency
+
+Pending.
+
+### Live latency
+
+Pending.
+
+Every decimal or percentage in this section is checked against the files named above by `tests/test_readme_numbers.py`.
+
+## Method and limits
+
+- **Costing is at list price.** Groq `gpt-oss-120b` is priced at $0.15 / $0.60 per million input / output tokens as if paid, although the free tier was used. Modal GPUs are priced per second: L4 $0.000222/s, and A10G from Modal's "Nvidia A10" row, $0.000306/s. Prices live in `bench/prices.yaml`.
+- **Small sample.** The router trains on 300 prompts and is tested on 200 prompts. Accuracy carries 95% Wilson intervals and cost carries 95% bootstrap intervals; differences inside the intervals are not claims.
+- **Computed vs measured latency.** Latency in `summary.csv` is "computed": saved per-request latencies from the answer runs plus measured overheads. Latency from `bench/live.py` is "measured": real requests through `POST :8080/chat` with `use_tools=false`, at concurrency 1 and 8 after a warmup.
+- **Cold start and idle cost are separate.** Cold start is measured once on its own, and idle billing is typed by hand into `results/<date>/modal_usage.json` (for example `{"idle_cost_usd": 0.42, "note": "from the Modal usage page"}`). Neither is mixed into per-request cost.
+- **Overheads are always paid.** Cache lookup and routing overhead (`overheads.json`) are added to every request that uses them, cache hits included.
+- **Failures count.** A failed or missing request is wrong, and its cost is still counted.
+- **Judging.** `always_large` is its own judge on open-ended and code prompts, so its accuracy there is 1.0 by construction. A cache hit on an open or code prompt reuses the original's grade.
+- **Cache threshold.** The rule is the largest cosine-distance threshold with at most 1% false hits on QQP. No threshold meets it, so it is 0.0 and the semantic cache is effectively off. The v1 default of 0.15 was measured at 29.4% false hits on QQP and 53.7% on PAWS (`results/cache_threshold.json`).
+- **Router speed.** Router embeddings are truncated to 96 tokens to fit a CPU budget of under 20 ms.
+- **Large tier.** `gpt-oss-120b` on Groq, because `llama-3.3-70b` was retired there.
+
+## Reproduce
+
+The labeling and answer runs are resumable and rate-limited, so they run daily:
+
+```bash
+scripts/daily_run.sh          # runs bench.pipeline until Groq's daily cap
+# ops/com.adaptivellm.daily.plist schedules it with launchd (copy to ~/Library/LaunchAgents)
+python -m bench.replay --date YYYY-MM-DD   # results/<date>/summary.csv, overheads.json
+python -m bench.live --date YYYY-MM-DD     # results/<date>/live.json (needs the stack up)
+python -m bench.plots --date YYYY-MM-DD    # PNG plots
+```
 
 ## Observability
 
@@ -205,6 +194,7 @@ The provided Prometheus configuration scrapes vLLM, LiteLLM, and DCGM Exporter e
 ```text
 .
 ├── Agentic_tools/       # MCP server and SerpAPI-backed web-search tool
+├── bench/              # replay, live latency, plots
 ├── observability/       # Prometheus scrape configuration
 ├── router_app/          # FastAPI chat API and local Qwen router
 ├── semantic_cache/      # FastAPI cache service and Redis vector index
