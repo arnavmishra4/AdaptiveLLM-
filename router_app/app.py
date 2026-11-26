@@ -1,6 +1,9 @@
 import json
+import logging
 import os
 import time
+
+from contextlib import asynccontextmanager
 
 import requests
 from fastapi import FastAPI
@@ -10,9 +13,19 @@ from mcp.client.streamable_http import streamable_http_client
 from openai import OpenAI
 from pydantic import BaseModel
 
+from classifier import TierRouter
 from keys import context_hash, namespace, should_cache
 
-app = FastAPI()
+log = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_):
+    warm_router()  # never raises
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 SEMANTIC_CACHE_URL = os.environ.get("SEMANTIC_CACHE_URL", "http://semantic-cache:8090")
 TOOLS_SERVER_URL = os.environ.get("TOOLS_SERVER_URL", "http://tools:8095/mcp")
@@ -37,15 +50,36 @@ def llm_create(**kwargs):
 
 
 _router = None
+_router_failed = False
+
+
+def _fail(err):
+    global _router_failed
+    _router_failed = True
+    log.error("router unavailable, routing everything to large: %r", err)
+
+
+def warm_router():
+    """Load the router once; on any error remember it and fall back to large."""
+    global _router
+    if _router is None and not _router_failed:
+        try:
+            _router = TierRouter(threshold=float(os.environ.get("ROUTER_THRESHOLD", "0.5")))
+            _router.route([{"role": "user", "content": "warmup"}])
+        except Exception as e:
+            _router = None
+            _fail(e)
 
 
 def pick_tier(messages: list[dict]) -> str:
-    global _router
+    warm_router()
     if _router is None:
-        from classifier import TierRouter
-
-        _router = TierRouter(threshold=float(os.environ.get("ROUTER_THRESHOLD", "0.5")))
-    return _router.route(messages)
+        return "large"
+    try:
+        return _router.route(messages)
+    except Exception as e:
+        _fail(e)
+        return "large"
 
 
 def cache_check(text: str, ns: str, ctx: str) -> str | None:

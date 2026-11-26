@@ -93,3 +93,98 @@ def test_train_missing_labels(tmp_path):
     r = subprocess.run([sys.executable, "-m", "router_train.train", "--labels", str(tmp_path / "nope.json")],
                        capture_output=True, text=True)
     assert r.returncode != 0 and "labels file not found" in (r.stderr + r.stdout)
+
+
+def _app_state(monkeypatch, tmp_path):
+    import types as t
+    import app as chat_app
+
+    monkeypatch.setattr(chat_app, "_router", None)
+    monkeypatch.setattr(chat_app, "_router_failed", False)
+    monkeypatch.setattr(chat_app, "cache_check", lambda *a: None)
+    monkeypatch.setattr(chat_app, "cache_save", lambda *a: None)
+    monkeypatch.setattr(chat_app, "llm_create", lambda **k: t.SimpleNamespace(
+        choices=[t.SimpleNamespace(message=t.SimpleNamespace(content="ok", tool_calls=None))]))
+    return chat_app
+
+
+def test_pick_tier_falls_back_when_artifact_missing(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    chat_app = _app_state(monkeypatch, tmp_path)
+    loads = []
+
+    def bad_load(*a, **k):
+        loads.append(1)
+        raise FileNotFoundError("nope")
+
+    monkeypatch.setattr(chat_app, "TierRouter", bad_load)
+    c = TestClient(chat_app.app)
+    for _ in range(2):
+        r = c.post("/chat", json={"text": "hi there", "use_tools": False})
+        assert r.status_code == 200 and r.json()["model_used"] == "large"
+    assert len(loads) == 1
+
+
+def test_pick_tier_falls_back_on_predict_error(monkeypatch, tmp_path):
+    chat_app = _app_state(monkeypatch, tmp_path)
+
+    class Boom:
+        def route(self, m):
+            raise RuntimeError("x")
+
+    monkeypatch.setattr(chat_app, "_router", Boom())
+    assert chat_app.pick_tier(msgs("hi")) == "large"
+    assert chat_app.pick_tier(msgs("hi")) == "large"
+
+
+def test_startup_warmup_failure_does_not_crash(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    chat_app = _app_state(monkeypatch, tmp_path)
+    monkeypatch.setattr(chat_app, "TierRouter", lambda *a, **k: (_ for _ in ()).throw(OSError("bad")))
+    with TestClient(chat_app.app) as c:
+        assert c.get("/health").status_code == 200
+    assert chat_app._router_failed
+
+
+def test_route_with_tool_call_history(router):
+    m = [{"role": "user", "content": "weather?"},
+         {"role": "assistant", "tool_calls": [{"id": "1"}]},
+         {"role": "tool", "content": "sunny", "tool_call_id": "1"},
+         {"role": "user", "content": "thanks"}]
+    assert router.route(m) in TIERS
+    assert router.route([{"role": "assistant", "tool_calls": []}, {"role": "user", "content": "x"}]) in TIERS
+
+
+@pytest.mark.parametrize("probs,want", [
+    ((0.60, 0.30, 0.10), "small"),    # p_up 0.40 < 0.5
+    ((0.49, 0.26, 0.25), "medium"),   # p_up 0.51, large share 0.49 < 0.5
+    ((0.49, 0.255, 0.255), "large"),  # large share exactly 0.5
+    ((0.50, 0.25, 0.25), "large"),    # p_up exactly 0.5 is not below threshold
+    ((0.0, 0.0, 1.0), "large"),
+    ((1.0, 0.0, 0.0), "small"),
+])
+def test_decision_rule_boundaries(probs, want, monkeypatch):
+    import numpy as np
+    import classifier
+
+    monkeypatch.setattr(classifier, "embed", lambda texts: None)
+
+    r = TierRouter.__new__(TierRouter)
+    r.threshold = 0.5
+    r.clf = type("C", (), {"classes_": ["small", "medium", "large"],
+                           "predict_proba": lambda self, X: np.array([probs])})()
+    assert r.route(msgs("x")) == want
+
+
+def test_p_up_zero_no_division(monkeypatch):
+    import numpy as np
+    import classifier
+
+    monkeypatch.setattr(classifier, "embed", lambda t: None)
+    r = TierRouter.__new__(TierRouter)
+    r.threshold = 0.0
+    r.clf = type("C", (), {"classes_": ["small", "medium", "large"],
+                           "predict_proba": lambda self, X: np.array([(1.0, 0.0, 0.0)])})()
+    assert r.route(msgs("x")) in TIERS

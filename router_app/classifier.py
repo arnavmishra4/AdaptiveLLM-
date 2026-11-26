@@ -16,9 +16,9 @@ def build_text(messages: list[dict]) -> str:
     if not users:
         return ""
     i = users[-1]
-    prev = messages[i - 1]["content"] if i > 0 else ""
+    prev = messages[i - 1].get("content") if i > 0 else ""
     # chars cap keeps tokenizing cheap; the model itself truncates at MAX_TOKENS
-    return ((prev or "") + "\n" + (messages[i]["content"] or ""))[-1500:].strip()
+    return ((prev or "") + "\n" + (messages[i].get("content") or ""))[-1500:].strip()
 
 
 def embed(texts: list[str]) -> np.ndarray:
@@ -39,6 +39,6 @@ class TierRouter:
     def route(self, messages: list[dict]) -> str:
         p = dict(zip(self.clf.classes_, self.clf.predict_proba(embed([build_text(messages)]))[0]))
         p_up = p.get("medium", 0.0) + p.get("large", 0.0)
-        if p_up < self.threshold:
+        if p_up == 0 or p_up < self.threshold:
             return "small"
         return "large" if p.get("large", 0.0) / p_up >= self.threshold else "medium"
