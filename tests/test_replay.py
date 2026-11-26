@@ -1,0 +1,90 @@
+import csv
+import math
+
+import numpy as np
+import pytest
+
+from bench import replay
+
+PRICES = {"modal_gpu_per_hour": {"L4": 3600.0}, "large_list_price": {"input_per_mtok": 1.0, "output_per_mtok": 1.0}}
+TIERS = ["small", "medium", "medium-eagle", "large"]
+
+
+def _data(small_pass=(1,) * 10, repeat_ok=True):
+    prompts, answers, passes = [], {t: {} for t in TIERS}, {t: {} for t in TIERS}
+    for i in range(10):
+        pid = f"p{i}"
+        row = {"id": pid, "split": "test", "source": "mmlu", "answer": "A", "repeat_of": None,
+               "messages": [{"role": "user", "content": f"q{i}"}]}
+        if i >= 8:  # p8 repeats p0, p9 repeats p1
+            row["repeat_of"] = f"p{i - 8}"
+        prompts.append(row)
+        for t in TIERS:
+            ok = bool(small_pass[i]) if t == "small" else True
+            # a failing answer says B, a passing one says A (grade_exact reads the letter)
+            answers[t][pid] = {"id": pid, "tier": t, "content": "The answer is A" if ok else "The answer is B",
+                               "latency_s": 1.0 + i, "prompt_tokens": 1000, "completion_tokens": 0, "error": None}
+            passes[t][pid] = ok
+    vec = {f"q{i}": np.eye(10)[i] for i in range(10)}
+    vec["q8"] = vec["q0"]  # identical to its original
+    vec["q9"] = np.eye(10)[5]  # far from its original (p1)
+
+    def embed(texts):
+        return np.array([vec[t.strip()] for t in texts])
+
+    route = {"prompted_v1": lambda r: "small", "prompted_3tier": lambda r: "medium",
+             "router": lambda r: ["small", "medium", "large"][int(r["id"][1:]) % 3]}
+    return {"prompts": prompts, "answers": answers, "passes": passes, "prices": PRICES,
+            "route": route, "embed": embed, "cache_threshold": 0.1}
+
+
+def test_always_small_matches_small_accuracy():
+    d = _data(small_pass=(1, 1, 1, 1, 1, 0, 0, 0, 1, 1))
+    r = replay.replay("always_small", d, 1)
+    assert r["accuracy"] == pytest.approx(0.7)
+    assert r["routing_share"] == {"small": 1.0}
+    assert r["p50_s"] == pytest.approx(np.percentile(np.arange(1, 11), 50))
+
+
+def test_random_is_seeded():
+    d = _data()
+    a, b = replay.replay("random", d, 1, seed=3), replay.replay("random", d, 1, seed=3)
+    assert a == b
+    assert set(a["routing_share"]) <= {"small", "medium", "large"}
+
+
+def test_cache_hits_only_repeats():
+    r = replay.replay("router_cache", _data(), 1)
+    # p8 hits (same vector); p9 is a repeat but beyond the threshold; others are not repeats
+    assert r["cache_hit_rate"] == pytest.approx(1 / 10)
+    assert r["routing_share"]["cache"] == pytest.approx(0.1)
+
+
+def test_false_hit_counted():
+    # p0 routed to small (id % 3 == 0) and small fails it, so the cached copy fails p8's grading
+    d = _data(small_pass=(0,) + (1,) * 9)
+    r = replay.replay("router_cache", d, 1)
+    assert r["cache_hit_rate"] == pytest.approx(0.1)
+    assert r["cache_false_hit_rate"] == 1.0
+    assert r["accuracy"] == pytest.approx(0.8)  # p0 and the cached p8 both fail
+
+
+def test_wilson_ci():
+    lo, hi = replay.wilson(8, 10)
+    assert (round(lo, 2), round(hi, 2)) == (0.49, 0.94)
+
+
+def test_eagle_uses_eagle_answers():
+    d = _data()
+    r = replay.replay("router_cache_eagle", d, 1)
+    assert "medium-eagle" in r["routing_share"] and "medium" not in r["routing_share"]
+
+
+def test_summary_columns(tmp_path):
+    out = tmp_path / "summary.csv"
+    replay.write_summary(_data(), out, concurrencies=(1, 8), strategies=["always_small", "router_cache"])
+    rows = list(csv.DictReader(out.open()))
+    assert list(rows[0]) == ["strategy", "concurrency", "accuracy", "accuracy_lo", "accuracy_hi", "cost_per_1k",
+                             "cost_lo", "cost_hi", "p50_s", "p95_s", "latency_kind", "cache_hit_rate",
+                             "cache_false_hit_rate"]
+    assert len(rows) == 4
