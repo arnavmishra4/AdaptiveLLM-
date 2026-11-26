@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -66,3 +67,33 @@ def test_pipeline_stops_cleanly_on_rate_limit(env, monkeypatch, capsys):
     assert pl.main() == 0
     assert "stopped at" in capsys.readouterr().out
     assert "labels" not in env and not any("results/test" in c for c in env)
+
+
+def test_train_stages_use_first_300(env, monkeypatch):
+    tmp = Path.cwd()
+    (tmp / "data").mkdir(exist_ok=True)
+    (tmp / "data/train.jsonl").write_text("".join(json.dumps({"id": f"train-{i}"}) + "\n" for i in range(350)))
+    (tmp / "data/test.jsonl").write_text("".join(json.dumps({"id": f"test-{i}"}) + "\n" for i in range(200)))
+    seen = {}
+
+    def run(prompts, tier, out, *a, **kw):
+        if "train" in prompts:
+            seen.setdefault(tier, [json.loads(l)["id"] for l in open(prompts)])
+        env.append(f"run:{tier}:{out}")
+        (tmp / out).parent.mkdir(parents=True, exist_ok=True)
+        (tmp / out).write_text("".join(json.dumps({"id": json.loads(l)["id"], "error": None}) + "\n" for l in open(prompts)))
+
+    monkeypatch.setattr(pl, "run_tier", run)
+    pl.main()
+    assert seen["large"] == [f"train-{i}" for i in range(300)]
+
+
+def test_train_complete_ignores_extra_rows(env, tmp_path):
+    (tmp_path / "data").mkdir(exist_ok=True)
+    (tmp_path / "data/train.jsonl").write_text("".join(json.dumps({"id": f"train-{i}"}) + "\n" for i in range(350)))
+    (tmp_path / "data/test.jsonl").write_text("".join(json.dumps({"id": f"test-{i}"}) + "\n" for i in range(200)))
+    ans = tmp_path / "results/labels/answers_large.jsonl"
+    ans.parent.mkdir(parents=True)
+    ans.write_text("".join(json.dumps({"id": f"train-{i}", "error": None}) + "\n" for i in range(320)))
+    pl.main()
+    assert not any(c.startswith("run:large:results/labels") for c in env)

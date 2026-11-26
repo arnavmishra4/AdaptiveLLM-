@@ -9,6 +9,8 @@ from bench.run_tier import run_tier
 
 RATES = {"large": (25, 7000)}
 FAST = (120, 10**9)
+TRAIN_LIMIT = 300  # user decision 2026-11-27: train on the first 300 of data/train.jsonl
+TRAIN_USED = "data/train_used.jsonl"
 
 
 def _rows(path):
@@ -28,6 +30,12 @@ def _complete(prompts, out, key="error"):
     return {r["id"] for r in _rows(prompts)} <= good
 
 
+def _ensure_train_used():
+    want = _rows("data/train.jsonl")[:TRAIN_LIMIT]
+    if [r["id"] for r in _rows(TRAIN_USED)] != [r["id"] for r in want]:
+        Path(TRAIN_USED).write_text("".join(json.dumps(r) + "\n" for r in want))
+
+
 def main():
     def stage(name, prompts, out, fn, *a, **kw):
         if Path(prompts).exists() and _complete(prompts, out):
@@ -40,9 +48,10 @@ def main():
             name = "data"
             print("stage data")
             build_datasets()
+        _ensure_train_used()
         for split, base, tiers in (("train", "results/labels", ORDER),
                                    ("test", "results/test", ["small", "medium", "medium-eagle", "large"])):
-            prompts = f"data/{split}.jsonl"
+            prompts = TRAIN_USED if split == "train" else f"data/{split}.jsonl"
             if split == "train":  # large first: the 1,000/day cap goes to train
                 tiers = ["large", "small", "medium"]
             for t in tiers:
@@ -55,7 +64,8 @@ def main():
                 stage(name, prompts, f"{base}/graded_{t}.jsonl", grade_file, prompts,
                       f"{base}/answers_{t}.jsonl", f"{base}/answers_large.jsonl", f"{base}/graded_{t}.jsonl")
             if split == "train" and not Path("data/labels.json").exists():
-                graded = {t: _rows(f"{base}/graded_{t}.jsonl") for t in ORDER}
+                ids = {r["id"] for r in _rows(prompts)}
+                graded = {t: [r for r in _rows(f"{base}/graded_{t}.jsonl") if r["id"] in ids] for t in ORDER}
                 if all(_complete(prompts, f"{base}/graded_{t}.jsonl") for t in ORDER):
                     name = "labels"
                     print("stage labels")
