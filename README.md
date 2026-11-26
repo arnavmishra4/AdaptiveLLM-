@@ -154,7 +154,7 @@ Pending.
 
 Pending.
 
-Every decimal or percentage in this section is checked against the files named above by `tests/test_readme_numbers.py`.
+Every number in this section is checked against the files named above by `tests/test_readme_numbers.py`.
 
 ## Method and limits
 
@@ -185,9 +185,9 @@ python -m bench.plots --date YYYY-MM-DD    # PNG plots
 
 - Prometheus: `http://localhost:9090`
 - Grafana: `http://localhost:3000`
-- GPU metrics: DCGM Exporter is available at `http://localhost:9835/metrics`
+- GPU metrics (only with `--profile gpu`): DCGM Exporter at `http://localhost:9835/metrics`
 
-The provided Prometheus configuration scrapes vLLM, LiteLLM, and DCGM Exporter every 15 seconds.
+The Prometheus configuration scrapes vLLM, LiteLLM and (gpu profile) DCGM Exporter every 15 seconds. The vLLM and GPU targets exist only when the `gpu` profile is running.
 
 ## Project layout
 
@@ -196,7 +196,7 @@ The provided Prometheus configuration scrapes vLLM, LiteLLM, and DCGM Exporter e
 ├── Agentic_tools/       # MCP server and SerpAPI-backed web-search tool
 ├── bench/              # replay, live latency, plots
 ├── observability/       # Prometheus scrape configuration
-├── router_app/          # FastAPI chat API and local Qwen router
+├── router_app/          # FastAPI chat API and trained tier router
 ├── semantic_cache/      # FastAPI cache service and Redis vector index
 ├── config.yaml          # LiteLLM model and fallback configuration
 ├── docker-compose.yml   # Full local deployment

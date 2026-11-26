@@ -24,6 +24,8 @@ def _pct(xs, q):
 
 
 def _level(client, url, bodies, c):
+    bodies = [{**b, "user_id": f"{USER_ID}-c{c}"} for b in bodies]  # own cache namespace per level
+
     def one(b):
         t0 = time.perf_counter()
         try:
@@ -51,8 +53,9 @@ def run(prompts_path, out_dir, url, levels=(1, 8), warmup=5, client=None, cold_p
     client = client or httpx.Client()
     bodies = [_body(json.loads(l)) for l in open(prompts_path) if l.strip()]
     cold = cold_probe() if cold_probe else None  # first, so nothing warms the tier before it
-    for b in bodies[:warmup]:
-        client.post(f"{url}/chat", json={**b, "user_id": USER_ID + "-warmup"}, timeout=180)
+    with ThreadPoolExecutor(max(levels)) as ex:  # warm at the highest concurrency so every container is up
+        list(ex.map(lambda b: client.post(f"{url}/chat", json={**b, "user_id": USER_ID + "-warmup"}, timeout=180),
+                    [bodies[i % len(bodies)] for i in range(max(warmup, max(levels)))]))
     usage = Path(out_dir) / "modal_usage.json"
     out = {"latency_kind": "measured", "cold_start_s": cold,
            "idle_cost_usd": json.loads(usage.read_text()).get("idle_cost_usd") if usage.exists() else None,

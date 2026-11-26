@@ -23,7 +23,7 @@ def test_live_run_writes_percentiles(tmp_path, monkeypatch):
     assert d["idle_cost_usd"] == 0.5
     assert set(d["levels"]) == {"1", "3"} and d["levels"]["3"]["server_p50_s"] == 0.25
     assert d["levels"]["1"]["n"] == 6 and d["levels"]["1"]["failures"] == 0
-    assert all(b["use_tools"] is False and b["user_id"].startswith(live.USER_ID) for b in seen) and seen[-1]["user_id"] == live.USER_ID
+    assert all(b["use_tools"] is False and b["user_id"].startswith(live.USER_ID) for b in seen)
 
 
 def test_plots_write_pngs(tmp_path):
@@ -38,3 +38,16 @@ def test_plots_write_pngs(tmp_path):
     plots.main(str(tmp_path), str(cache))
     for n in ("cost_vs_quality", "routing_share", "cache_curve"):
         assert (tmp_path / f"{n}.png").stat().st_size > 0
+
+
+def test_levels_use_distinct_user_ids(tmp_path):
+    (tmp_path / "t.jsonl").write_text(json.dumps({"id": "a", "messages": [{"role": "user", "content": "q"}]}) + "\n")
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content)["user_id"])
+        return httpx.Response(200, json={}, headers={"X-Server-Time": "0.1"})
+
+    live.run(str(tmp_path / "t.jsonl"), str(tmp_path), "http://x", levels=(1, 8), warmup=1,
+             client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert "bench-live-c1" in seen and "bench-live-c8" in seen and "bench-live" not in seen
