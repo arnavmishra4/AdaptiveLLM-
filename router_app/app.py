@@ -36,8 +36,16 @@ def llm_create(**kwargs):
     return _client.chat.completions.create(**kwargs)
 
 
+_router = None
+
+
 def pick_tier(messages: list[dict]) -> str:
-    return "small"
+    global _router
+    if _router is None:
+        from classifier import TierRouter
+
+        _router = TierRouter(threshold=float(os.environ.get("ROUTER_THRESHOLD", "0.5")))
+    return _router.route(messages)
 
 
 def cache_check(text: str, ns: str, ctx: str) -> str | None:

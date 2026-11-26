@@ -40,6 +40,7 @@ class FakeLLM:
 @pytest.fixture
 def wired(monkeypatch):
     cache = FakeCache()
+    monkeypatch.setattr(chat_app, "_router", types.SimpleNamespace(route=lambda messages: "small"))
     monkeypatch.setattr(chat_app, "cache_check", cache.check)
     monkeypatch.setattr(chat_app, "cache_save", cache.save)
 

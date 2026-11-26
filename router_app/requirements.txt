@@ -8,3 +8,6 @@ torch==2.14.0
 accelerate
 requests
 mcp
+sentence-transformers
+scikit-learn
+joblib
