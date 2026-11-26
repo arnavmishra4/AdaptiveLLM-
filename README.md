@@ -8,7 +8,7 @@ Cost-aware, self-hosted LLM inference infrastructure. AdaptiveLLM routes each re
 
 - **Routes by task complexity.** A small local Qwen router selects `local-model` for inexpensive, straightforward work or `cloud-glm` for more demanding requests.
 - **Serves a local model through vLLM.** The local inference path is exposed through an OpenAI-compatible API.
-- **Uses LiteLLM as a gateway.** Local vLLM and the remote Hugging Face-routed GLM model are available behind one interface, with configured fallbacks.
+- **Uses LiteLLM as a gateway.** The `small`, `medium` and `medium-eagle` vLLM tiers on Modal and the `large` Groq tier are available behind one interface, with configured fallbacks.
 - **Caches semantically similar requests.** Prompts are embedded with `Qwen/Qwen3-Embedding-0.6B` and stored in Redis Stack's vector index; cache entries expire after one hour.
 - **Supports tool calls over MCP.** The router service fetches tools from an MCP server and can execute a web-search tool through SerpAPI.
 - **Exposes operational endpoints.** Prometheus, Grafana, and NVIDIA DCGM Exporter are included in the Compose stack.
@@ -29,7 +29,7 @@ router_app :8080
   |                  LiteLLM :4000
   |                   |              |
   |                   v              v
-  |              vLLM :8000      Hugging Face router
+  |        vLLM tiers on Modal    Groq (large)
   |
   `-- MCP tools :8095 --> SerpAPI web search
 
@@ -111,6 +111,48 @@ Prometheus :9090 <-- vLLM / LiteLLM / DCGM Exporter --> Grafana :3000
      "model_used": "local-model"
    }
    ```
+
+## Deploy the self-hosted tiers on Modal
+
+The `small`, `medium` and `medium-eagle` tiers run as vLLM servers on [Modal](https://modal.com). `large` is Groq-hosted Llama 3.3 70B.
+
+1. Create the Modal secret that holds the Hugging Face token and the bearer key for the vLLM endpoints:
+
+   ```bash
+   modal secret create adaptivellm HF_TOKEN=... VLLM_API_KEY=...
+   ```
+
+2. Deploy the servers:
+
+   ```bash
+   modal deploy serving/modal_app.py
+   ```
+
+3. Set the printed URLs in `.env`, with `/v1` appended, plus the Groq and LiteLLM keys:
+
+   ```dotenv
+   SMALL_URL=https://<small-url>/v1
+   MEDIUM_URL=https://<medium-url>/v1
+   MEDIUM_EAGLE_URL=https://<medium-eagle-url>/v1
+   VLLM_API_KEY=...
+   GROQ_API_KEY=...
+   LITELLM_MASTER_KEY=...
+   ```
+
+4. Start the gateway. No local GPU is needed.
+
+   ```bash
+   docker compose up -d
+   ```
+
+   To run vLLM locally instead, use `docker compose --profile gpu up -d` (requires an NVIDIA GPU).
+
+Details:
+
+- vLLM is pinned to `0.34.0` in `serving/modal_app.py`.
+- Modal functions request an L4 GPU and fall back to A10G when L4 capacity is short.
+- Containers scale to zero after 2 minutes idle, so the first request after a pause waits for a cold start.
+- Every endpoint requires the `VLLM_API_KEY` bearer token.
 
 ## API
 
