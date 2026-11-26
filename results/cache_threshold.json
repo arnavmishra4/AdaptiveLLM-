@@ -4,6 +4,9 @@
  "false_hit_rate": 0.0,
  "n_pairs": 2000,
  "tuning_set": "qqp",
+ "threshold_5pct": 0.0,
+ "hit_rate_5pct": 0.0013831258644536654,
+ "false_hit_rate_5pct": 0.0,
  "curve": [
   {
    "threshold": 0.0008404254913330078,

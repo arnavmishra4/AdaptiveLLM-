@@ -130,3 +130,62 @@ def test_latency_kind_is_computed(tmp_path):
     out = tmp_path / "s.csv"
     replay.write_summary(_data(), out, concurrencies=(1,), strategies=["always_small"])
     assert next(csv.DictReader(out.open()))["latency_kind"] == "computed"
+
+
+def test_overhead_measurement_excludes_first_call():
+    import time
+    calls = []
+
+    def embed(texts):
+        if not calls:
+            time.sleep(0.5)  # lazy model load on first use
+        calls.append(1)
+        return np.zeros((len(texts), 2))
+
+    first = {"done": False}
+
+    def slow_first(x):
+        if not first["done"]:
+            first["done"] = True
+            time.sleep(0.5)
+        return "small"
+
+    prompts = [{"id": f"p{i}", "messages": [{"role": "user", "content": "q"}]} for i in range(60)]
+    oh = replay.measure_overheads(embed, lambda m: slow_first(m), slow_first, slow_first, prompts)
+    assert oh["cache_overhead_s"] < 0.05 + 0.002
+    assert oh["routing_overhead_s"]["router"] < 0.05
+    assert oh["routing_overhead_s"]["prompted_v1"] < 0.05
+
+
+def test_cli_refuses_incomplete_answers(tmp_path, monkeypatch):
+    import json
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "results/test").mkdir(parents=True)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "results/cache_threshold.json").write_text(json.dumps({"threshold": 0.1, "threshold_5pct": 0.05}))
+    d = _data()
+    (tmp_path / "data/test.jsonl").write_text("\n".join(json.dumps(p) for p in d["prompts"]))
+    for t in ["small", "medium", "large"]:
+        rows = [r for r in d["answers"][t].values() if not (t == "large" and r["id"] in ("p1", "p2"))]
+        (tmp_path / f"results/test/answers_{t}.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+        (tmp_path / f"results/test/graded_{t}.jsonl").write_text("")
+    monkeypatch.setattr("sys.argv", ["replay", "--date", "x"])
+    with pytest.raises(SystemExit) as e:
+        replay.main()
+    assert "large" in str(e.value) and "2" in str(e.value)
+
+
+def test_missing_rows_counted():
+    d = _data()
+    del d["answers"]["small"]["p3"]
+    assert replay.replay("always_small", d, 1)["missing_rows"] == 1
+    assert replay.replay("always_medium", d, 1)["missing_rows"] == 0
+
+
+def test_sensitivity_strategy_uses_5pct_threshold():
+    d = _data()
+    d["cache_threshold_5pct"] = 0.9  # p9 (distance 1.0 vs p1 orthogonal) still a miss; loosen further below
+    d["cache_threshold_5pct"] = 1.5
+    assert replay.replay("router_cache", d, 1)["cache_hit_rate"] == pytest.approx(0.1)
+    assert replay.replay("router_cache_5pct", d, 1)["cache_hit_rate"] == pytest.approx(0.2)
+    assert "router_cache_5pct" in replay.STRATEGIES

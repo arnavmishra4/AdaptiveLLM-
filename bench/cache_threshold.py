@@ -56,9 +56,12 @@ def main(n=2000, seed=0, load=_load, embed=_embed, out="results/cache_threshold.
     dq, pq = _distances(load, embed, "qqp", n, seed)
     t = pick_threshold(dq, pq)
     hit, false = _rates(dq, pq, t)
+    t5 = pick_threshold(dq, pq, max_false_hit=0.05)
+    hit5, false5 = _rates(dq, pq, t5)
     dp, pp = _distances(load, embed, "paws", n, seed)
     phit, pfalse = _rates(dp, pp, t)
     res = {"threshold": t, "hit_rate": hit, "false_hit_rate": false, "n_pairs": n, "tuning_set": "qqp",
+           "threshold_5pct": t5, "hit_rate_5pct": hit5, "false_hit_rate_5pct": false5,
            "curve": [{"threshold": c, "hits": k, "false_hits": f} for c, k, f in _curve(dq, pq) if c >= 0][::20],
            "paws_stress": {"hit_rate": phit, "false_hit_rate": pfalse, "n_pairs": n,
                            "best_threshold_meeting_1pct": pick_threshold(dp, pp)}}

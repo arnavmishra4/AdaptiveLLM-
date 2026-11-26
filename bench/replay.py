@@ -12,7 +12,7 @@ from bench.cost import request_cost
 from bench.grade import grade_exact
 
 STRATEGIES = ["always_small", "always_medium", "always_large", "random", "prompted_v1", "prompted_3tier",
-              "router", "router_cache", "router_cache_eagle"]
+              "router", "router_cache", "router_cache_eagle", "router_cache_5pct"]
 LATENCY_KIND = "computed"  # saved per-request latencies plus measured overheads, not a live run
 COLUMNS = ["strategy", "concurrency", "accuracy", "accuracy_lo", "accuracy_hi", "cost_per_1k", "cost_lo",
            "cost_hi", "p50_s", "p95_s", "latency_kind", "cache_hit_rate", "cache_false_hit_rate"]
@@ -59,6 +59,8 @@ def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_ov
     tiers = _choose(strategy, data, rng)
     served = {}  # id -> (tier, answer row) the strategy gave
     use_cache = strategy.startswith("router_cache")
+    threshold = data["cache_threshold_5pct"] if strategy == "router_cache_5pct" else data.get("cache_threshold")
+    missing = 0
     if use_cache:
         from router_app.classifier import build_text
         vecs = np.asarray(data["embed"]([build_text(p["messages"]) for p in prompts]), dtype=float)
@@ -71,7 +73,7 @@ def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_ov
         orig = p.get("repeat_of")
         orig_row = served[orig][1] if orig in served else None
         if use_cache and orig_row is not None and orig_row.get("error") is None and index[orig] < i and \
-                1 - float(vecs[i] @ vecs[index[orig]]) < data["cache_threshold"]:
+                1 - float(vecs[i] @ vecs[index[orig]]) < threshold:
             passed = grade_exact(p, orig_row) if p["source"] in ("gsm8k", "mmlu") else passes[served[orig][0]][orig]
             hits += 1
             false_hits += not passed
@@ -84,6 +86,7 @@ def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_ov
         served[p["id"]] = (t, row)
         share[t] = share.get(t, 0) + 1
         if row is None:  # never answered: wrong, no model cost or latency, overhead still paid
+            missing += 1
             ok.append(False)
             costs.append(0.0)
             lats.append(extra)
@@ -101,7 +104,7 @@ def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_ov
             "p50_s": float(np.percentile(lats, 50)) if lats else 0.0,
             "p95_s": float(np.percentile(lats, 95)) if lats else 0.0,
             "routing_share": {t: c / n for t, c in share.items()},
-            "cache_hit_rate": hits / n, "cache_false_hit_rate": false_hits / hits if hits else 0.0}
+            "missing_rows": missing, "cache_hit_rate": hits / n, "cache_false_hit_rate": false_hits / hits if hits else 0.0}
 
 
 def write_summary(data, out_path, concurrencies=(1, 8), strategies=STRATEGIES, cache_overhead_s=0.0, routing_overhead_s=None):
@@ -119,6 +122,43 @@ def write_summary(data, out_path, concurrencies=(1, 8), strategies=STRATEGIES, c
                             "cache_hit_rate": r["cache_hit_rate"], "cache_false_hit_rate": r["cache_false_hit_rate"]})
 
 
+def measure_overheads(embed, route, route_v1, route_v3, prompts):
+    """Mean seconds per call. Each model is warmed once first so lazy loading is not timed."""
+    import time
+    from router_app.classifier import build_text
+    texts = [build_text(p["messages"]) for p in prompts]
+
+    def mean_s(fn, items):
+        fn(items[0])  # warm-up, untimed
+        t0 = time.perf_counter()
+        for x in items:
+            fn(x)
+        return (time.perf_counter() - t0) / len(items)
+
+    router_oh = mean_s(lambda p: route(p["messages"]), prompts[:50])
+    return {"cache_overhead_s": mean_s(lambda t: embed([t]), texts[:20]) + 0.002,  # + fixed Redis lookup allowance
+            "routing_overhead_s": {"router": router_oh, "router_cache": router_oh, "router_cache_eagle": router_oh,
+                                   "router_cache_5pct": router_oh, "prompted_v1": mean_s(route_v1, texts[:20]),
+                                   "prompted_3tier": mean_s(route_v3, texts[:20])}}
+
+
+def _tiers_used(strategy):
+    if strategy.startswith("always_"):
+        return {strategy[7:]}
+    return {"small", "medium-eagle", "large"} if strategy == "router_cache_eagle" else {"small", "medium", "large"}
+
+
+def require_complete(prompts, answers, strategies):
+    need = set().union(*(_tiers_used(s) for s in strategies))
+    problems = []
+    for t in sorted(need):
+        miss = [p["id"] for p in prompts if p["id"] not in answers.get(t, {})]
+        if miss:
+            problems.append(f"{t}: {len(miss)} missing ids (e.g. {miss[0]})")
+    if problems:
+        raise SystemExit("incomplete answers, refusing to replay: " + "; ".join(problems))
+
+
 def _jsonl(path):
     return [json.loads(l) for l in open(path) if l.strip()]
 
@@ -132,7 +172,7 @@ def main():
     thr_path = Path("results/cache_threshold.json")
     if not thr_path.exists():
         raise SystemExit(f"{thr_path} is missing: run the cache threshold step (Task 9) first")
-    threshold = json.loads(thr_path.read_text())["threshold"]
+    thr = json.loads(thr_path.read_text())
     res = Path("results/test")
     tiers = ["small", "medium", "large"]
     eagle = res / "answers_medium-eagle.jsonl"
@@ -143,6 +183,8 @@ def main():
     answers = {t: {r["id"]: r for r in _jsonl(res / f"answers_{t}.jsonl")} for t in tiers}
     passes = {t: {r["id"]: r["pass"] for r in _jsonl(res / f"graded_{t}.jsonl")} for t in tiers}
     prompts = _jsonl("data/test.jsonl")
+    strategies = [s for s in STRATEGIES if has_eagle or s != "router_cache_eagle"]
+    require_complete(prompts, answers, strategies)
     from router_app.classifier import TierRouter, build_text
     from router_app.prompted import route_prompted3, route_v1
 
@@ -164,27 +206,16 @@ def main():
         return call
 
     data = {"prompts": prompts, "answers": answers, "passes": passes,
-            "prices": yaml.safe_load(open("bench/prices.yaml")), "cache_threshold": threshold, "embed": qwen_embed,
+            "prices": yaml.safe_load(open("bench/prices.yaml")), "cache_threshold": thr["threshold"],
+            "cache_threshold_5pct": thr["threshold_5pct"], "embed": qwen_embed,
             "route": {"prompted_v1": memo(lambda p: route_v1(build_text(p["messages"]))),
                       "prompted_3tier": memo(lambda p: route_prompted3(build_text(p["messages"]))),
                       "router": memo(lambda p: router.route(p["messages"]))}}
-    strategies = [s for s in STRATEGIES if has_eagle or s != "router_cache_eagle"]
-    import time
-
-    def mean_s(fn, items):
-        t0 = time.perf_counter()
-        for x in items:
-            fn(x)
-        return (time.perf_counter() - t0) / len(items)
-
-    texts = [build_text(p["messages"]) for p in prompts]
-    cache_oh = mean_s(lambda t: qwen_embed([t]), texts[:20]) + 0.002  # + fixed Redis lookup allowance
-    router_oh = mean_s(lambda p: router.route(p["messages"]), prompts[:50])
-    routing = {"router": router_oh, "router_cache": router_oh, "router_cache_eagle": router_oh,
-               "prompted_v1": mean_s(route_v1, texts[:20]), "prompted_3tier": mean_s(route_prompted3, texts[:20])}
+    oh = measure_overheads(qwen_embed, router.route, route_v1, route_prompted3, prompts)
+    cache_oh, routing = oh["cache_overhead_s"], oh["routing_overhead_s"]
     out = Path(f"results/{a.date}")
     out.mkdir(parents=True, exist_ok=True)
-    (out / "overheads.json").write_text(json.dumps({"cache_overhead_s": cache_oh, "routing_overhead_s": routing}, indent=2))
+    (out / "overheads.json").write_text(json.dumps(oh, indent=2))
     write_summary(data, out / "summary.csv", strategies=strategies, cache_overhead_s=cache_oh, routing_overhead_s=routing)
 
 
