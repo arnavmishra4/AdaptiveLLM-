@@ -20,27 +20,54 @@ def pick_threshold(distances, is_paraphrase, max_false_hit=0.01):
     return max(max(ok, default=0.0), 0.0)  # a negative cut only admits float noise on identical text
 
 
-def main(n=2000, seed=0):
-    import numpy as np
+def _load(name, n, seed):
     from datasets import load_dataset
-    from sentence_transformers import SentenceTransformer
+    if name == "paws":
+        ds, a, b = load_dataset("google-research-datasets/paws", "labeled_final", split="validation"), "sentence1", "sentence2"
+    else:
+        try:
+            ds = load_dataset("nyu-mll/glue", "qqp", split="validation")
+        except Exception:  # ponytail: older id fallback
+            ds = load_dataset("glue", "qqp", split="validation")
+        a, b = "question1", "question2"
+    ds = ds.shuffle(seed=seed).select(range(n))
+    return ds[a], ds[b], [bool(x) for x in ds["label"]]
 
-    ds = load_dataset("google-research-datasets/paws", "labeled_final", split="validation").shuffle(seed=seed).select(range(n))
-    m = SentenceTransformer("Qwen/Qwen3-Embedding-0.6B")
-    enc = lambda xs: m.encode(xs, batch_size=32, normalize_embeddings=True, show_progress_bar=True)
-    a, b = enc(ds["sentence1"]), enc(ds["sentence2"])
-    dist = (1 - np.sum(a * b, axis=1)).tolist()  # COSINE distance, as Redis computes it
-    para = [bool(x) for x in ds["label"]]
-    t = pick_threshold(dist, para)
+
+def _embed(texts):
+    from sentence_transformers import SentenceTransformer
+    global _m
+    _m = globals().get("_m") or SentenceTransformer("Qwen/Qwen3-Embedding-0.6B")
+    return _m.encode(texts, batch_size=32, normalize_embeddings=True, show_progress_bar=True)
+
+
+def _distances(load, embed, name, n, seed):
+    import numpy as np
+    x, y, lab = load(name, n, seed)
+    return (1 - np.sum(np.asarray(embed(x)) * np.asarray(embed(y)), axis=1)).tolist(), lab  # COSINE distance, as Redis
+
+
+def _rates(dist, para, t):
     under = [p for d, p in zip(dist, para) if d < t]
-    out = {"threshold": t, "hit_rate": sum(under) / sum(para),
-           "false_hit_rate": (len(under) - sum(under)) / len(under) if under else 0.0,
-           "n_pairs": n, "curve": [{"threshold": c, "hits": k, "false_hits": f} for c, k, f in _curve(dist, para)][::20]}
+    return (sum(under) / max(sum(para), 1), (len(under) - sum(under)) / len(under) if under else 0.0)
+
+
+def main(n=2000, seed=0, load=_load, embed=_embed, out="results/cache_threshold.json"):
+    dq, pq = _distances(load, embed, "qqp", n, seed)
+    t = pick_threshold(dq, pq)
+    hit, false = _rates(dq, pq, t)
+    dp, pp = _distances(load, embed, "paws", n, seed)
+    phit, pfalse = _rates(dp, pp, t)
+    res = {"threshold": t, "hit_rate": hit, "false_hit_rate": false, "n_pairs": n, "tuning_set": "qqp",
+           "curve": [{"threshold": c, "hits": k, "false_hits": f} for c, k, f in _curve(dq, pq) if c >= 0][::20],
+           "paws_stress": {"hit_rate": phit, "false_hit_rate": pfalse, "n_pairs": n,
+                           "best_threshold_meeting_1pct": pick_threshold(dp, pp)}}
     if t == 0.0:
         print("no threshold meets the false-hit limit: cache effectively off (0.0)")
-    Path("results").mkdir(exist_ok=True)
-    Path("results/cache_threshold.json").write_text(json.dumps(out, indent=1))
-    print({k: v for k, v in out.items() if k != "curve"})
+    Path(out).parent.mkdir(exist_ok=True)
+    Path(out).write_text(json.dumps(res, indent=1))
+    print({k: v for k, v in res.items() if k != "curve"})
+    return res
 
 
 if __name__ == "__main__":
