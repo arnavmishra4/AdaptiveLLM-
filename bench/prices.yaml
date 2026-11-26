@@ -2,18 +2,16 @@
 
 # Modal GPU price per hour = per-second price x 3600.
 modal_gpu_per_hour:
-  L4: 0.7992  # 0.000222 $/s
-  # TODO: A10G. modal.com/pricing (checked 2026-11-27) lists "Nvidia A10" at $0.000306/s
-  # (~$1.10/h) but no A10G row. Not used as A10G until confirmed.
-  A10G: null
+  L4: 0.7992  # 0.000222 $/s, "Nvidia L4" on modal.com/pricing
+  # Modal's gpu="A10G" is the GPU listed as "Nvidia A10" on modal.com/pricing (0.000306 $/s).
+  A10G: 1.1016  # 0.000306 $/s x 3600
 modal_source:
   source_url: https://modal.com/pricing
   date: 2026-11-27
 
 large_list_price:
-  # TODO: groq.com/pricing (checked 2026-11-27) has no openai/gpt-oss-120b price, and
-  # the page links to no model price list. Fill from the Groq console or docs page.
-  input_per_mtok: null
-  output_per_mtok: null
-  source_url: https://groq.com/pricing
+  # openai/gpt-oss-120b, "Production Models" table on console.groq.com/docs/models
+  input_per_mtok: 0.15
+  output_per_mtok: 0.60
+  source_url: https://console.groq.com/docs/models
   date: 2026-11-27
