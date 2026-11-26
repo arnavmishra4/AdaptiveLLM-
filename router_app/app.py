@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from classifier import TierRouter
 from keys import context_hash, namespace, should_cache
+from tracing import trace_chat
 
 log = logging.getLogger(__name__)
 
@@ -114,6 +115,14 @@ async def call_mcp_tool(tool_name: str, arguments: dict) -> str:
             return result.content[0].text if result.content else ""
 
 
+def _trace(req, tier, cache_hit, started, reply, error):
+    try:
+        trace_chat(user_id=req.user_id, text=req.text, tier=tier, cache_hit=cache_hit,
+                   latency_s=time.perf_counter() - started, reply=reply, error=error)
+    except Exception as e:  # tracing must never break /chat
+        log.warning("tracing failed: %r", e)
+
+
 @app.post("/chat")
 async def chat(req: ChatRequest):
     started = time.perf_counter()
@@ -121,10 +130,19 @@ async def chat(req: ChatRequest):
 
     cached = cache_check(req.text, ns, ctx)
     if cached:
+        _trace(req, "cache", True, started, cached, None)
         return _timed({"reply": cached, "model_used": "cache", "cache_hit": True}, started)
 
     messages = req.history + [{"role": "user", "content": req.text}]
     model_choice = req.tier_override or pick_tier(messages)
+    try:
+        return await _answer(req, messages, model_choice, ns, ctx, started)
+    except Exception as e:
+        _trace(req, model_choice, False, started, None, repr(e))
+        raise
+
+
+async def _answer(req, messages, model_choice, ns, ctx, started):
     kwargs = {"model": model_choice, "messages": messages}
     if req.use_tools:
         kwargs["tools"] = await get_mcp_tools_as_openai_schema()
@@ -141,10 +159,12 @@ async def chat(req: ChatRequest):
         message = llm_create(**kwargs).choices[0].message
 
     if not message.content:
+        _trace(req, model_choice, False, started, None, "model returned no content")
         return JSONResponse(status_code=502, content={"error": "model returned no content", "model_used": model_choice})
 
     if should_cache(used_tools, req.text):
         cache_save(req.text, message.content, ns, ctx)
+    _trace(req, model_choice, False, started, message.content, None)
     return _timed({"reply": message.content, "model_used": model_choice, "cache_hit": False}, started)
 
 

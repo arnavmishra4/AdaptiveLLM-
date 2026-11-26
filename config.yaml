@@ -33,6 +33,11 @@ litellm_settings:
   max_parallel_requests: 100
   request_timeout: 600
   callbacks: ["prometheus"]
+  # Langfuse generations (model, tokens, cost, latency). Uncomment only once
+  # LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY are set in .env: without keys LiteLLM
+  # still serves, but logs a 401 export error per call. See docs/langfuse-dashboard.md.
+  # success_callback: ["langfuse"]
+  # failure_callback: ["langfuse"]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

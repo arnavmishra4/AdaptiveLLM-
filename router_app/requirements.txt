@@ -11,3 +11,4 @@ mcp
 sentence-transformers
 scikit-learn
 joblib
+langfuse==5.2.0

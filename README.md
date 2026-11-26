@@ -187,6 +187,8 @@ python -m bench.plots --date YYYY-MM-DD    # PNG plots
 - Grafana: `http://localhost:3000`
 - GPU metrics (only with `--profile gpu`): DCGM Exporter at `http://localhost:9835/metrics`
 
+Optional Langfuse tracing (per-request traces, cost and latency by tier): see [docs/langfuse-dashboard.md](docs/langfuse-dashboard.md). It is off unless the `LANGFUSE_*` keys are set.
+
 The Prometheus configuration scrapes vLLM, LiteLLM and (gpu profile) DCGM Exporter every 15 seconds. The vLLM and GPU targets exist only when the `gpu` profile is running.
 
 ## Project layout
