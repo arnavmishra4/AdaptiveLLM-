@@ -124,3 +124,10 @@ def test_eagle_unsupported(tmp_path):
     assert d["supported"] is False and "not supported" in d["error"]
     d = mp.write_eagle_report(tmp_path, unsupported_file=tmp_path / "nope.txt")  # no answers
     assert d["supported"] is False
+
+
+def test_stored_absurd_decode_tok_s_ignored(tmp_path):
+    p = tmp_path / "a.jsonl"
+    p.write_text(json.dumps({"latency_s": 1.01, "ttft_s": 1.0, "completion_tokens": 50, "decode_tok_s": 5000}) + "\n"
+                 + json.dumps({"latency_s": 2.0, "ttft_s": 1.0, "completion_tokens": 30, "decode_tok_s": 30}) + "\n")
+    assert mp._tok_s(p) == 30

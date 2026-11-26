@@ -62,8 +62,6 @@ def _tok_s(path):
             if r.get("error") is not None:
                 continue
             v = decode_rate(r.get("completion_tokens"), r.get("latency_s"), r.get("ttft_s"))
-            if v is None and "decode_tok_s" in r:
-                v = r["decode_tok_s"]
             if v is not None:
                 vals.append(v)
     return statistics.median(vals) if vals else None
