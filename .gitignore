@@ -2,3 +2,4 @@
 .venv/
 .superpowers/
 __pycache__/
+logs/
