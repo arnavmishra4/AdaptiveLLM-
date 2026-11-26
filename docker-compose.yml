@@ -65,7 +65,9 @@ services:
       - "8095:8095"
 
   router_app:
-    build: ./router_app
+    build:
+      context: .
+      dockerfile: router_app/Dockerfile
     env_file: .env
     depends_on:
       - litellm-proxy

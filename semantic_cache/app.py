@@ -14,21 +14,27 @@ app = FastAPI(lifespan=lifespan)
 
 class CheckRequest(BaseModel):
     text: str
+    ns: str = "anon"
+    ctx: str
 
 class SaveRequest(BaseModel):
     prompt: str
     response: str
+    ns: str = "anon"
+    ctx: str
 
 @app.post("/check")
 def check(req: CheckRequest):
     embedding = get_embedding(req.text)
-    cached = get_cached_or_none(embedding)
-    return {"cached": cached}
+    hit = get_cached_or_none(embedding, req.ns, req.ctx)
+    if hit is None:
+        return {"cached": None, "distance": None}
+    return {"cached": hit[0], "distance": hit[1]}
 
 @app.post("/save")
 def save(req: SaveRequest):
     embedding = get_embedding(req.prompt)
-    save_to_cache(req.prompt, req.response, embedding)
+    save_to_cache(req.prompt, req.response, embedding, req.ns, req.ctx)
     return {"status": "saved"}
 
 @app.get("/health")

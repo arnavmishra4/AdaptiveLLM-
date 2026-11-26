@@ -1,19 +1,20 @@
-from sentence_transformers import SentenceTransformer
 from redis.commands.search.query import Query
 from redis.commands.search.field import TextField, TagField, VectorField
+from keys import build_knn_query
 from redis.commands.search.index_definition import IndexDefinition, IndexType
 from redis.commands.json.path import Path
+import os
 import uuid
 import numpy as np
 import redis
 
 
 # --- connection ---
-r = redis.Redis(host="redis", port=6379, decode_responses=False)
+r = redis.Redis(host=os.environ.get("REDIS_HOST", "redis"), port=6379, decode_responses=False)
 
 EMBEDDING_DIM = 1024  # change this to match whatever embedding model you use later
-INDEX_NAME = "cache_idx"
-KEY_PREFIX = "cache:"
+INDEX_NAME = "cache_idx_v2"
+KEY_PREFIX = "cache2:"
 
 
 # --- Step 1: create the index once at startup ---
@@ -25,6 +26,8 @@ def create_index_if_not_exists():
         schema = (
             TextField("prompt"),
             TextField("response"),
+            TagField("ns"),
+            TagField("ctx"),
             VectorField(
                 "embedding",
                 "HNSW",
@@ -43,24 +46,26 @@ def create_index_if_not_exists():
 
 
 # --- Step 2: save a prompt+response+embedding to the cache ---
-def save_to_cache(prompt: str, response: str, embedding: list[float], ttl_seconds: int = 3600):
+def save_to_cache(prompt: str, response: str, embedding: list[float], ns: str, ctx: str, ttl_seconds: int = 3600):
     key = f"{KEY_PREFIX}{uuid.uuid4()}"
     vector_bytes = np.array(embedding, dtype=np.float32).tobytes()
 
     r.hset(key, mapping={
         "prompt": prompt,
         "response": response,
+        "ns": ns,
+        "ctx": ctx,
         "embedding": vector_bytes,
     })
     r.expire(key, ttl_seconds)
 
 
 # --- Step 3: search for the closest cached entry ---
-def search_cache(query_embedding: list[float], top_k: int = 1):
+def search_cache(query_embedding: list[float], ns: str, ctx: str, top_k: int = 1):
     vector_bytes = np.array(query_embedding, dtype=np.float32).tobytes()
 
     query = (
-        Query(f"*=>[KNN {top_k} @embedding $vec AS score]")
+        Query(build_knn_query(ns, ctx, top_k))
         .sort_by("score")
         .return_fields("prompt", "response", "score")
         .dialect(2)
@@ -71,8 +76,10 @@ def search_cache(query_embedding: list[float], top_k: int = 1):
 
 
 # --- Step 4: the actual "check cache" helper you call from app.py ---
-def get_cached_or_none(embedding: list[float], threshold: float = 0.15):
-    results = search_cache(embedding, top_k=1)
+def get_cached_or_none(embedding: list[float], ns: str, ctx: str, threshold: float | None = None):
+    if threshold is None:
+        threshold = float(os.environ.get("CACHE_THRESHOLD", "0.15"))
+    results = search_cache(embedding, ns, ctx, top_k=1)
 
     if not results:
         return None
@@ -81,5 +88,6 @@ def get_cached_or_none(embedding: list[float], threshold: float = 0.15):
     score = float(best.score)  # lower = more similar, for COSINE distance
 
     if score < threshold:
-        return best.response
+        resp = best.response
+        return (resp.decode() if isinstance(resp, bytes) else resp), score
     return None

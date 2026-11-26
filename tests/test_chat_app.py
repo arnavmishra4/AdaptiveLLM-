@@ -1,0 +1,117 @@
+import types
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app as chat_app
+
+
+class FakeCache:
+    def __init__(self):
+        self.store = {}
+        self.saves = []
+
+    def check(self, text, ns, ctx):
+        return self.store.get((ns, ctx, text))
+
+    def save(self, prompt, response, ns, ctx):
+        self.saves.append(prompt)
+        self.store[(ns, ctx, prompt)] = response
+
+
+def _msg(content=None, tool_calls=None):
+    return types.SimpleNamespace(
+        content=content,
+        tool_calls=tool_calls,
+        model_dump=lambda: {"role": "assistant", "content": content, "tool_calls": []},
+    )
+
+
+class FakeLLM:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return types.SimpleNamespace(choices=[types.SimpleNamespace(message=self.replies.pop(0))])
+
+
+@pytest.fixture
+def wired(monkeypatch):
+    cache = FakeCache()
+    monkeypatch.setattr(chat_app, "cache_check", cache.check)
+    monkeypatch.setattr(chat_app, "cache_save", cache.save)
+
+    async def no_tools():
+        return [{"type": "function", "function": {"name": "search_web", "parameters": {}}}]
+
+    async def run_tool(name, args):
+        return "tool result"
+
+    monkeypatch.setattr(chat_app, "get_mcp_tools_as_openai_schema", no_tools)
+    monkeypatch.setattr(chat_app, "call_mcp_tool", run_tool)
+
+    def install(replies):
+        llm = FakeLLM(replies)
+        monkeypatch.setattr(chat_app, "llm_create", llm.create)
+        return llm
+
+    return cache, install, TestClient(chat_app.app)
+
+
+def test_cache_miss_for_other_user(wired):
+    cache, install, client = wired
+    install([_msg("first"), _msg("second")])
+    r1 = client.post("/chat", json={"text": "hello there", "user_id": "a", "use_tools": False}).json()
+    r2 = client.post("/chat", json={"text": "hello there", "user_id": "b", "use_tools": False}).json()
+    assert r1["cache_hit"] is False and r2["cache_hit"] is False
+    assert r2["reply"] == "second"
+
+
+def test_cache_hit_same_user_same_context(wired):
+    cache, install, client = wired
+    install([_msg("first")])
+    client.post("/chat", json={"text": "hello there", "user_id": "a", "use_tools": False})
+    r = client.post("/chat", json={"text": "hello there", "user_id": "a", "use_tools": False}).json()
+    assert r == {"reply": "first", "model_used": "cache", "cache_hit": True}
+
+
+def test_cache_miss_for_other_history(wired):
+    cache, install, client = wired
+    install([_msg("first"), _msg("second")])
+    h = [{"role": "user", "content": "x"}, {"role": "assistant", "content": "y"}]
+    client.post("/chat", json={"text": "and the second?", "history": h, "use_tools": False})
+    r = client.post("/chat", json={"text": "and the second?", "history": [], "use_tools": False}).json()
+    assert r["cache_hit"] is False
+
+
+def test_no_save_when_tools_used(wired):
+    cache, install, client = wired
+    call = types.SimpleNamespace(id="c1", function=types.SimpleNamespace(name="search_web", arguments="{}"))
+    install([_msg(None, [call]), _msg("answer")])
+    r = client.post("/chat", json={"text": "who won", "use_tools": True}).json()
+    assert r["reply"] == "answer"
+    assert cache.saves == []
+
+
+def test_use_tools_false_sends_no_tools(wired):
+    cache, install, client = wired
+    llm = install([_msg("ok")])
+    client.post("/chat", json={"text": "reverse a string", "use_tools": False})
+    assert "tools" not in llm.calls[0]
+
+
+def test_tier_override(wired):
+    cache, install, client = wired
+    llm = install([_msg("ok")])
+    r = client.post("/chat", json={"text": "hi", "use_tools": False, "tier_override": "large"}).json()
+    assert llm.calls[0]["model"] == "large" and r["model_used"] == "large"
+
+
+def test_empty_model_content_returns_json_error(wired):
+    cache, install, client = wired
+    install([_msg(None)])
+    r = client.post("/chat", json={"text": "hi", "use_tools": False})
+    assert r.status_code == 502
+    assert "error" in r.json()

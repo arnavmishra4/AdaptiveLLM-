@@ -1,50 +1,67 @@
-from fastapi import FastAPI
-from pydantic import BaseModel
-from openai import OpenAI
-import requests
 import json
 import os
-from Router import route
+import time
+
+import requests
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from openai import OpenAI
+from pydantic import BaseModel
+
+from keys import context_hash, namespace, should_cache
 
 app = FastAPI()
 
-proxy_client = OpenAI(
-    base_url='http://litellm-proxy:4000',
-    api_key=os.environ["LITELLM_MASTER_KEY"]
-)
+SEMANTIC_CACHE_URL = os.environ.get("SEMANTIC_CACHE_URL", "http://semantic-cache:8090")
+TOOLS_SERVER_URL = os.environ.get("TOOLS_SERVER_URL", "http://tools:8095/mcp")
+LITELLM_URL = os.environ.get("LITELLM_URL", "http://litellm-proxy:4000")
 
-SEMANTIC_CACHE_URL = "http://semantic-cache:8090"
-TOOLS_SERVER_URL = "http://tools:8095/mcp"
+_client = None
 
 
 class ChatRequest(BaseModel):
     text: str
     history: list[dict] = []
+    user_id: str | None = None
+    use_tools: bool = True
+    tier_override: str | None = None
 
 
-# ---------------------------------------------------------
-# MCP client helpers
-# ---------------------------------------------------------
+def llm_create(**kwargs):
+    global _client
+    if _client is None:
+        _client = OpenAI(base_url=LITELLM_URL, api_key=os.environ["LITELLM_MASTER_KEY"])
+    return _client.chat.completions.create(**kwargs)
+
+
+def pick_tier(messages: list[dict]) -> str:
+    return "small"
+
+
+def cache_check(text: str, ns: str, ctx: str) -> str | None:
+    resp = requests.post(f"{SEMANTIC_CACHE_URL}/check", json={"text": text, "ns": ns, "ctx": ctx}, timeout=10)
+    return resp.json().get("cached")
+
+
+def cache_save(prompt: str, response: str, ns: str, ctx: str) -> None:
+    requests.post(
+        f"{SEMANTIC_CACHE_URL}/save",
+        json={"prompt": prompt, "response": response, "ns": ns, "ctx": ctx},
+        timeout=10,
+    )
+
 
 async def get_mcp_tools_as_openai_schema():
     async with streamable_http_client(TOOLS_SERVER_URL) as (read, write, _):
         async with ClientSession(read, write) as session:
             await session.initialize()
             mcp_tools = await session.list_tools()
-
-    openai_tools = []
-    for t in mcp_tools.tools:
-        openai_tools.append({
-            "type": "function",
-            "function": {
-                "name": t.name,
-                "description": t.description,
-                "parameters": t.inputSchema,
-            },
-        })
-    return openai_tools
+    return [
+        {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.inputSchema}}
+        for t in mcp_tools.tools
+    ]
 
 
 async def call_mcp_tool(tool_name: str, arguments: dict) -> str:
@@ -53,64 +70,44 @@ async def call_mcp_tool(tool_name: str, arguments: dict) -> str:
             await session.initialize()
             result = await session.call_tool(tool_name, arguments)
             return result.content[0].text if result.content else ""
-# ---------------------------------------------------------
-# Chat endpoint
-# ---------------------------------------------------------
+
 
 @app.post("/chat")
 async def chat(req: ChatRequest):
-    # 1. check semantic cache
-    check_resp = requests.post(f"{SEMANTIC_CACHE_URL}/check", json={"text": req.text})
-    cached = check_resp.json().get("cached")
+    started = time.perf_counter()
+    ns, ctx = namespace(req.user_id), context_hash(req.history)
+
+    cached = cache_check(req.text, ns, ctx)
     if cached:
-        return {"reply": cached, "model_used": "cache"}
+        return _timed({"reply": cached, "model_used": "cache", "cache_hit": True}, started)
 
-    # 2. classify which model to use
-    model_choice = route(req.text)
     messages = req.history + [{"role": "user", "content": req.text}]
+    model_choice = req.tier_override or pick_tier(messages)
+    kwargs = {"model": model_choice, "messages": messages}
+    if req.use_tools:
+        kwargs["tools"] = await get_mcp_tools_as_openai_schema()
 
-    # 3. fetch available tools from the MCP server
-    tools = await get_mcp_tools_as_openai_schema()
-
-    # 4. call the model, giving it the option to use tools
-    response = proxy_client.chat.completions.create(
-        model=model_choice,
-        messages=messages,
-        tools=tools,
-    )
-    message = response.choices[0].message
-
-    # 5. if the model wants to call a tool, execute it and loop back
+    message = llm_create(**kwargs).choices[0].message
+    used_tools = False
     while message.tool_calls:
+        used_tools = True
         messages.append(message.model_dump())
         for tool_call in message.tool_calls:
-            args = json.loads(tool_call.function.arguments)
+            args = json.loads(tool_call.function.arguments or "{}")
             result = await call_mcp_tool(tool_call.function.name, args)
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tool_call.id,
-                "content": result,
-            })
+            messages.append({"role": "tool", "tool_call_id": tool_call.id, "content": result})
+        message = llm_create(**kwargs).choices[0].message
 
-        response = proxy_client.chat.completions.create(
-            model=model_choice,
-            messages=messages,
-            tools=tools,
-        )
-        message = response.choices[0].message
+    if not message.content:
+        return JSONResponse(status_code=502, content={"error": "model returned no content", "model_used": model_choice})
 
-    assistant_message = message.content
+    if should_cache(used_tools, req.text):
+        cache_save(req.text, message.content, ns, ctx)
+    return _timed({"reply": message.content, "model_used": model_choice, "cache_hit": False}, started)
 
-    # 6. save to cache
-    requests.post(f"{SEMANTIC_CACHE_URL}/save", json={
-        "prompt": req.text,
-        "response": assistant_message
-    })
 
-    return {
-        "reply": assistant_message,
-        "model_used": model_choice
-    }
+def _timed(body: dict, started: float) -> JSONResponse:
+    return JSONResponse(content=body, headers={"X-Server-Time": f"{time.perf_counter() - started:.4f}"})
 
 
 @app.get("/health")

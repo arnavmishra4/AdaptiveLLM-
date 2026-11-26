@@ -1,9 +1,7 @@
 FROM python:3.11-slim
 WORKDIR /app
-COPY requirements.txt .
+COPY router_app/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-
-COPY . .   
-
+COPY router_app/ .
+COPY semantic_cache/keys.py .
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8080"]
-
