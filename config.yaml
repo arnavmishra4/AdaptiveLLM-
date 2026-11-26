@@ -22,4 +22,4 @@ litellm_settings:
   callbacks: ["prometheus"]
 
 general_settings:
-  master_key: sk-12112002
+  master_key: os.environ/LITELLM_MASTER_KEY

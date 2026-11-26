@@ -7,9 +7,6 @@ scrape_configs:
       - targets: ['vllm:8000']
 
   - job_name: 'litellm'
-    authorization:
-      type: Bearer
-      credentials: 'sk-12112002'
     static_configs:
       - targets: ['litellm-proxy:4000']
 

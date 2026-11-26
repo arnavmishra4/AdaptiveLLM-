@@ -1,5 +1,3 @@
-from tools import search_web
+from search_web import search_web
 
-ALL_Tools = [
-    search_web
-]
+ALL_Tools = [search_web]

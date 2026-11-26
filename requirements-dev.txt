@@ -1,0 +1,15 @@
+pytest
+pyyaml
+numpy
+scikit-learn
+sentence-transformers
+datasets
+openai
+httpx
+modal
+matplotlib
+joblib
+fastapi
+redis
+requests
+mcp

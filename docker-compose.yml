@@ -1,5 +1,6 @@
 services:
   vllm:
+    profiles: [gpu]
     image: vllm/vllm-openai:latest
     runtime: nvidia
     deploy:
@@ -27,8 +28,7 @@ services:
 
   litellm-proxy:
     image: ghcr.io/berriai/litellm:main-latest
-    depends_on:
-      - vllm
+    env_file: .env
     volumes:
       - ./config.yaml:/app/config.yaml
     ports:
@@ -58,6 +58,7 @@ services:
 
   tools:
     build: ./Agentic_tools
+    env_file: .env
     environment:
       - SERP_API=${SERP_API}
     ports:
@@ -65,6 +66,7 @@ services:
 
   router_app:
     build: ./router_app
+    env_file: .env
     depends_on:
       - litellm-proxy
       - semantic-cache
@@ -80,7 +82,7 @@ services:
   prometheus:
     image: prom/prometheus:latest
     volumes:
-      - ./Observability/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml
     ports:
       - "9090:9090"
 
@@ -90,6 +92,7 @@ services:
       - "3000:3000"
 
   nvidia-exporter:
+    profiles: [gpu]
     image: nvidia/dcgm-exporter:latest
     runtime: nvidia
     deploy:
