@@ -1,7 +1,9 @@
 """Build data/train.jsonl and data/test.jsonl (python -m bench.data)."""
+import hashlib
 import json
 import os
 import random
+import re
 from pathlib import Path
 
 import datasets
@@ -51,6 +53,25 @@ def _paraphrase_large(text):
     return r.choices[0].message.content.strip()
 
 
+def _numbers(t):
+    return re.findall(r"\d+(?:\.\d+)?", t)
+
+
+def _make_repeat(o, paraphrase):
+    """Paraphrase that cannot change the answer: mmlu options stay verbatim, gsm8k keeps every number."""
+    text = o["messages"][0]["content"]
+    if o["source"] == "mmlu":
+        lines = text.split("\n")
+        return paraphrase("\n".join(lines[:-4])) + "\n" + "\n".join(lines[-4:])
+    if o["source"] == "gsm8k":
+        for _ in range(2):
+            p = paraphrase(text)
+            if set(_numbers(text)) <= set(_numbers(p)):
+                return p
+        return "Solve the following problem and give the final number.\n\n" + text
+    return paraphrase(text)
+
+
 def build_datasets(seed=7, n_train=500, n_test_unique=160, n_repeats=40, paraphrase=None):
     paraphrase = paraphrase or _paraphrase_large
     rng = random.Random(seed)
@@ -70,12 +91,13 @@ def build_datasets(seed=7, n_train=500, n_test_unique=160, n_repeats=40, paraphr
     cache_path = Path("data/paraphrases.json")
     cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
     for o in rng.sample(test, n_repeats):
-        if o["id"] not in cache:  # generated once, then reused
-            cache[o["id"]] = paraphrase(o["messages"][0]["content"])
+        key = hashlib.sha256(o["messages"][0]["content"].encode()).hexdigest()
+        if key not in cache:  # generated once, then reused
+            cache[key] = _make_repeat(o, paraphrase)
             cache_path.parent.mkdir(exist_ok=True)
             cache_path.write_text(json.dumps(cache, indent=1))
         test.append({**o, "id": o["id"].replace("test-", "test-rep-", 1), "repeat_of": o["id"],
-                     "messages": [{"role": "user", "content": cache[o["id"]]}]})
+                     "messages": [{"role": "user", "content": cache[key]}]})
     for name, rows in (("train", train), ("test", test)):
         Path(f"data/{name}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
 

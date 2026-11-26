@@ -68,3 +68,20 @@ def test_deterministic(tmp_path, monkeypatch):
         data.build_datasets(paraphrase=lambda t: "Reworded: " + t)
         outs.append([open(f"data/{f}.jsonl").read() for f in ("train", "test")])
     assert outs[0] == outs[1]
+
+
+def test_mmlu_repeat_keeps_options(built):
+    _, te = built
+    by_id = {r["id"]: r for r in te}
+    reps = [r for r in te if r["repeat_of"] and r["source"] == "mmlu"]
+    assert reps
+    for r in reps:
+        opts = by_id[r["repeat_of"]]["messages"][0]["content"].split("\n")[-4:]
+        assert r["messages"][0]["content"].split("\n")[-4:] == opts
+        assert r["answer"] == by_id[r["repeat_of"]]["answer"]
+
+
+def test_gsm8k_paraphrase_keeps_numbers():
+    o = {"source": "gsm8k", "messages": [{"role": "user", "content": "Tom has 12 apples and buys 3.5 more."}]}
+    out = data._make_repeat(o, lambda t: "Tom has some apples and buys 3.5 more.")
+    assert {"12", "3.5"} <= set(data._numbers(out)) and out != o["messages"][0]["content"]

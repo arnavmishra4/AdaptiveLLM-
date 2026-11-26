@@ -37,7 +37,16 @@ def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, s
     prompts = [json.loads(l) for l in open(prompts_path)]
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    done = {json.loads(l)["id"] for l in open(out)} if out.exists() else set()  # errored rows count as done
+    good = []  # keep only error-free rows; errored ones are retried, a torn last line is dropped
+    for l in (open(out) if out.exists() else []):
+        try:
+            r = json.loads(l)
+        except ValueError:
+            continue
+        if r.get("error") is None:
+            good.append(r)
+    out.write_text("".join(json.dumps(r) + "\n" for r in good))
+    done = {r["id"] for r in good}
     todo = [p for p in prompts if p["id"] not in done]
     if warmup and todo:
         try:
@@ -72,9 +81,14 @@ def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, s
                         f.flush()
                         raise SystemExit(f"rate limit (or daily cap) after 5 tries; rerun to resume ({out_path})")
                     sleep(2 ** (rate_tries - 1))
-                except openai.APITimeoutError as e:
-                    timeouts += 1
+                except (openai.APITimeoutError, openai.APIConnectionError, openai.InternalServerError) as e:
+                    timeouts += 1  # timeout / dropped connection / 5xx (cold Modal): retry once
                     if timeouts > 1:
+                        row["error"] = repr(e)
+                        break
+                except openai.APIStatusError as e:
+                    timeouts += 1
+                    if e.status_code < 500 or timeouts > 1:
                         row["error"] = repr(e)
                         break
                 except Exception as e:

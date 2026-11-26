@@ -104,3 +104,27 @@ def test_throttle(tmp_path):
     rt.run_tier(_prompts(tmp_path, 3), "small", str(tmp_path / "o.jsonl"), rpm=60, tpm=10**9,
                 warmup=False, client=c, sleep=sleep, clock=lambda: t[0])
     assert stamps[1] - stamps[0] >= 1 and stamps[2] - stamps[1] >= 1
+
+
+def test_error_rows_are_retried(tmp_path):
+    out = tmp_path / "out.jsonl"
+    out.write_text(json.dumps({"id": "p0", "error": "boom"}) + "\n" + json.dumps({"id": "p1", "error": None}) + "\n")
+    c = Fake()
+    _run(tmp_path, n=3, client=c)
+    assert [x["messages"][0]["content"] for x in c.calls] == ["q0", "q2"]
+    ids = sorted(r["id"] for r in _rows(out))
+    assert ids == ["p0", "p1", "p2"] and all(r["error"] is None for r in _rows(out))
+
+
+def test_truncated_last_line_tolerated(tmp_path):
+    out = tmp_path / "out.jsonl"
+    out.write_text(json.dumps({"id": "p0", "error": None}) + '\n{"id": "p1", "er')
+    _run(tmp_path, n=2)
+    assert sorted(r["id"] for r in _rows(out)) == ["p0", "p1"]
+
+
+def test_5xx_retried_once(tmp_path):
+    err = openai.InternalServerError("503", response=httpx.Response(503, request=httpx.Request("POST", "http://x")), body=None)
+    c = Fake([err])
+    r = _rows(_run(tmp_path, n=1, client=c))
+    assert len(r) == 1 and r[0]["error"] is None and len(c.calls) == 2
