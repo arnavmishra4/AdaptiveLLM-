@@ -1,0 +1,71 @@
+"""Daily resumable pipeline (python -m bench.pipeline). Exits 0 at the Groq cap so launchd doesn't see a crash."""
+import json
+from pathlib import Path
+
+from bench.data import build_datasets
+from bench.grade import grade_file
+from bench.label import ORDER, make_labels
+from bench.run_tier import run_tier
+
+RATES = {"large": (25, 7000)}
+FAST = (120, 10**9)
+
+
+def _rows(path):
+    p = Path(path)
+    out = []
+    for l in (p.open() if p.exists() else []):
+        try:
+            out.append(json.loads(l))
+        except ValueError:
+            pass
+    return out
+
+
+def _complete(prompts, out, key="error"):
+    """One good row per prompt id (answers: error is None; graded files have no error key)."""
+    good = {r["id"] for r in _rows(out) if r.get(key) is None}
+    return {r["id"] for r in _rows(prompts)} <= good
+
+
+def main():
+    def stage(name, prompts, out, fn, *a, **kw):
+        if Path(prompts).exists() and _complete(prompts, out):
+            return
+        print(f"stage {name}")
+        fn(*a, **kw)
+
+    try:
+        if not (Path("data/train.jsonl").exists() and Path("data/test.jsonl").exists()):
+            name = "data"
+            print("stage data")
+            build_datasets()
+        for split, base, tiers in (("train", "results/labels", ORDER),
+                                   ("test", "results/test", ["small", "medium", "medium-eagle", "large"])):
+            prompts = f"data/{split}.jsonl"
+            if split == "train":  # large first: the 1,000/day cap goes to train
+                tiers = ["large", "small", "medium"]
+            for t in tiers:
+                name = f"{split} answers {t}"
+                rpm, tpm = RATES.get(t, FAST)
+                out = f"{base}/answers_{t}.jsonl"
+                stage(name, prompts, out, run_tier, prompts, t, out, rpm, tpm)
+            for t in tiers:
+                name = f"{split} grading {t}"
+                stage(name, prompts, f"{base}/graded_{t}.jsonl", grade_file, prompts,
+                      f"{base}/answers_{t}.jsonl", f"{base}/answers_large.jsonl", f"{base}/graded_{t}.jsonl")
+            if split == "train" and not Path("data/labels.json").exists():
+                graded = {t: _rows(f"{base}/graded_{t}.jsonl") for t in ORDER}
+                if all(_complete(prompts, f"{base}/graded_{t}.jsonl") for t in ORDER):
+                    name = "labels"
+                    print("stage labels")
+                    Path("data/labels.json").write_text(json.dumps(make_labels(graded), indent=1))
+    except SystemExit as e:
+        if e.code in (None, 0):
+            return 0
+        print(f"stopped at {name}: rate limit, will resume next run")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
