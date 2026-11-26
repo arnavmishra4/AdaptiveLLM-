@@ -1,0 +1,19 @@
+# List prices used by bench/cost.py. Checked 2026-11-27. Every value needs a source.
+
+# Modal GPU price per hour = per-second price x 3600.
+modal_gpu_per_hour:
+  L4: 0.7992  # 0.000222 $/s
+  # TODO: A10G. modal.com/pricing (checked 2026-11-27) lists "Nvidia A10" at $0.000306/s
+  # (~$1.10/h) but no A10G row. Not used as A10G until confirmed.
+  A10G: null
+modal_source:
+  source_url: https://modal.com/pricing
+  date: 2026-11-27
+
+large_list_price:
+  # TODO: groq.com/pricing (checked 2026-11-27) has no openai/gpt-oss-120b price, and
+  # the page links to no model price list. Fill from the Groq console or docs page.
+  input_per_mtok: null
+  output_per_mtok: null
+  source_url: https://groq.com/pricing
+  date: 2026-11-27
