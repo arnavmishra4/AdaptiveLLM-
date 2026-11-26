@@ -101,3 +101,19 @@ def test_unparseable_verdict_recorded_after_three_runs(tmp_path):
         g.grade_file(pr, ans, ref, out, client=_judge("???"), sleep=lambda s: None)
         assert Path(out).exists() is False or n == 2 or "a" not in _graded(out)
     assert _graded(out)["a"]["pass"] is False and _graded(out)["a"]["note"] == "judge_unparseable"
+
+
+def test_grade_file_regrades_when_answer_rerun(tmp_path):
+    prompts, ans, out = tmp_path / "p.jsonl", tmp_path / "a.jsonl", tmp_path / "g.jsonl"
+    prompts.write_text(json.dumps({"id": "q", "source": "mmlu", "answer": "B", "messages": []}) + "\n")
+    def put(content, ts):
+        ans.write_text(json.dumps({"id": "q", "tier": "small", "content": content, "error": None, "ts": ts}) + "\n")
+    put("A", 1.0)
+    g.grade_file(str(prompts), str(ans), str(ans), str(out))
+    assert [json.loads(l)["pass"] for l in open(out)] == [False]
+    g.grade_file(str(prompts), str(ans), str(ans), str(out))  # unchanged answer: not re-graded
+    assert len(open(out).readlines()) == 1
+    put("B", 2.0)  # answer re-run
+    g.grade_file(str(prompts), str(ans), str(ans), str(out))
+    rows = [json.loads(l) for l in open(out)]
+    assert len(rows) == 1 and rows[0]["pass"] is True and rows[0]["ats"] == 2.0

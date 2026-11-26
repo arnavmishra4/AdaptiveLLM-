@@ -83,8 +83,16 @@ def grade_file(prompts_path, answers_path, reference_answers_path, out_path, cli
     """Append {"id","tier","pass"} per answered id; resumable, stops (SystemExit) on repeated rate limits."""
     prompts = {p["id"]: p for p in _read(prompts_path)}
     ref = {r["id"]: r for r in _read(reference_answers_path) if r.get("error") is None}
-    done = {r["id"] for r in _read(out_path)}
     out = Path(out_path)
+    graded = _read(out_path)
+    ats = {a["id"]: a.get("ts") for a in _read(answers_path)}
+    # a graded row is stale if its answer was re-run since (stored answer ts differs): drop it and re-grade
+    keep = [r for r in graded if r.get("ats") == ats.get(r["id"])]
+    if len(keep) != len(graded):
+        tmp = Path(str(out_path) + ".tmp")
+        tmp.write_text("".join(json.dumps(r) + "\n" for r in keep))
+        os.replace(tmp, out)
+    done = {r["id"] for r in keep}
     fails_path = Path(str(out_path) + ".fails")  # unparseable-verdict count per id, across runs
     fails = json.loads(fails_path.read_text()) if fails_path.exists() else {}
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -139,7 +147,7 @@ def grade_file(prompts_path, answers_path, reference_answers_path, out_path, cli
                         continue
                     note = "judge_unparseable"
                     ok = False
-            row = {"id": a["id"], "tier": a["tier"], "pass": ok}
+            row = {"id": a["id"], "tier": a["tier"], "pass": ok, "ats": a.get("ts")}
             if note:
                 row["note"] = note
             f.write(json.dumps(row) + "\n")

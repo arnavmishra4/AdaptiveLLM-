@@ -11,6 +11,20 @@ import openai
 from bench import metrics_parse
 
 
+MAX_TOKENS = 1024
+OLD_CAP = 300  # legacy rows had no max_tokens key and were cut at this many tokens
+
+
+def is_done(row):
+    """A finished, trustworthy answer row: no error, and not cut by the old 300-token cap."""
+    if row.get("error") is not None:
+        return False
+    if "max_tokens" in row:
+        return row["max_tokens"] == MAX_TOKENS
+    ct = row.get("completion_tokens")
+    return ct is not None and ct < OLD_CAP
+
+
 def _client():
     return openai.OpenAI(base_url="http://localhost:4000", api_key=os.environ["LITELLM_MASTER_KEY"],
                          timeout=120, max_retries=0)
@@ -18,20 +32,23 @@ def _client():
 
 def _ask(client, tier, messages):
     t0 = time.perf_counter()
-    ttft, parts, usage = None, [], None
+    ttft, parts, usage, finish = None, [], None, None
     stream = client.chat.completions.create(
-        model=tier, messages=messages, max_tokens=300, temperature=0,
+        model=tier, messages=messages, max_tokens=MAX_TOKENS, temperature=0,
         stream=True, stream_options={"include_usage": True})
     for ch in stream:
         if ch.choices and ch.choices[0].delta.content:
             if ttft is None:
                 ttft = time.perf_counter() - t0
             parts.append(ch.choices[0].delta.content)
+        if ch.choices and getattr(ch.choices[0], "finish_reason", None):
+            finish = ch.choices[0].finish_reason
         if ch.usage:
             usage = ch.usage
     return {"content": "".join(parts), "latency_s": time.perf_counter() - t0, "ttft_s": ttft,
             "prompt_tokens": usage.prompt_tokens if usage else None,
-            "completion_tokens": usage.completion_tokens if usage else None}
+            "completion_tokens": usage.completion_tokens if usage else None,
+            "max_tokens": MAX_TOKENS, "finish_reason": finish}
 
 
 def _snap(fetch, tier):
@@ -67,15 +84,17 @@ def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, s
     prompts = [json.loads(l) for l in open(prompts_path)]
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    good = []  # keep only error-free rows; errored ones are retried, a torn last line is dropped
+    good = []  # keep only done rows; errored and cut-at-old-cap ones are redone, a torn last line is dropped
     for l in (open(out) if out.exists() else []):
         try:
             r = json.loads(l)
         except ValueError:
             continue
-        if r.get("error") is None:
+        if is_done(r):
             good.append(r)
-    out.write_text("".join(json.dumps(r) + "\n" for r in good))
+    tmp = Path(str(out) + ".tmp")
+    tmp.write_text("".join(json.dumps(r) + "\n" for r in good))
+    os.replace(tmp, out)
     done = {r["id"] for r in good}
     todo = [p for p in prompts if p["id"] not in done]
     if warmup and todo:

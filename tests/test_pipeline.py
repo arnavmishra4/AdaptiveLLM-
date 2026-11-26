@@ -22,7 +22,7 @@ def env(tmp_path, monkeypatch):
 
     def run(prompts, tier, out, rpm, tpm, **kw):
         calls.append(f"run:{tier}:{out}")
-        put(tmp_path / out, [{"id": json.loads(l)["id"], "tier": tier, "error": None} for l in open(prompts)])
+        put(tmp_path / out, [{"id": json.loads(l)["id"], "tier": tier, "error": None, "max_tokens": 1024} for l in open(prompts)])
 
     def grade(prompts, answers, ref, out, **kw):
         calls.append(f"grade:{out}")
@@ -81,7 +81,7 @@ def test_train_stages_use_first_300(env, monkeypatch):
             seen.setdefault(tier, [json.loads(l)["id"] for l in open(prompts)])
         env.append(f"run:{tier}:{out}")
         (tmp / out).parent.mkdir(parents=True, exist_ok=True)
-        (tmp / out).write_text("".join(json.dumps({"id": json.loads(l)["id"], "error": None}) + "\n" for l in open(prompts)))
+        (tmp / out).write_text("".join(json.dumps({"id": json.loads(l)["id"], "error": None, "max_tokens": 1024}) + "\n" for l in open(prompts)))
 
     monkeypatch.setattr(pl, "run_tier", run)
     pl.main()
@@ -94,6 +94,27 @@ def test_train_complete_ignores_extra_rows(env, tmp_path):
     (tmp_path / "data/test.jsonl").write_text("".join(json.dumps({"id": f"test-{i}"}) + "\n" for i in range(200)))
     ans = tmp_path / "results/labels/answers_large.jsonl"
     ans.parent.mkdir(parents=True)
-    ans.write_text("".join(json.dumps({"id": f"train-{i}", "error": None}) + "\n" for i in range(320)))
+    ans.write_text("".join(json.dumps({"id": f"train-{i}", "error": None, "max_tokens": 1024}) + "\n" for i in range(320)))
     pl.main()
     assert not any(c.startswith("run:large:results/labels") for c in env)
+
+
+def test_complete_false_for_cut_legacy_answer(tmp_path):
+    prompts, ans = tmp_path / "p.jsonl", tmp_path / "a.jsonl"
+    prompts.write_text('{"id": "a"}\n{"id": "b"}\n')
+    rows = [{"id": "a", "error": None, "completion_tokens": 40}, {"id": "b", "error": None, "completion_tokens": 300}]
+    ans.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert not pl._complete(str(prompts), str(ans))
+    rows[1] = {"id": "b", "error": None, "completion_tokens": 700, "max_tokens": 1024}
+    ans.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert pl._complete(str(prompts), str(ans))  # "a" legacy short, "b" new row
+
+
+def test_complete_graded_stale_after_answer_rerun(tmp_path):
+    prompts, ans, gr = tmp_path / "p.jsonl", tmp_path / "a.jsonl", tmp_path / "g.jsonl"
+    prompts.write_text('{"id": "a"}\n')
+    ans.write_text(json.dumps({"id": "a", "error": None, "max_tokens": 1024, "ts": 2.0}) + "\n")
+    gr.write_text(json.dumps({"id": "a", "pass": False, "ats": 1.0}) + "\n")
+    assert not pl._complete(str(prompts), str(gr), answers=str(ans))
+    gr.write_text(json.dumps({"id": "a", "pass": True, "ats": 2.0}) + "\n")
+    assert pl._complete(str(prompts), str(gr), answers=str(ans))

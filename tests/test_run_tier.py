@@ -25,7 +25,7 @@ class Fake:
             if isinstance(act, Exception):
                 raise act
         return iter([
-            NS(choices=[NS(delta=NS(content="hi"))], usage=None),
+            NS(choices=[NS(delta=NS(content="hi"), finish_reason="stop")], usage=None),
             NS(choices=[], usage=NS(prompt_tokens=5, completion_tokens=2)),
         ])
 
@@ -50,7 +50,7 @@ def _run(tmp_path, n=5, client=None, **kw):
 
 def test_resume_skips_done(tmp_path):
     out = tmp_path / "out.jsonl"
-    out.write_text("".join(json.dumps({"id": f"p{i}"}) + "\n" for i in range(3)))
+    out.write_text("".join(json.dumps({"id": f"p{i}", "error": None, "max_tokens": 1024}) + "\n" for i in range(3)))
     c = Fake()
     _run(tmp_path, client=c)
     assert [x["messages"][0]["content"] for x in c.calls] == ["q3", "q4"]
@@ -91,7 +91,7 @@ def test_warmup_not_written(tmp_path):
 def test_params(tmp_path):
     c = Fake()
     _run(tmp_path, client=c, warmup=True)
-    assert all(x["max_tokens"] == 300 and x["temperature"] == 0 for x in c.calls)
+    assert all(x["max_tokens"] == 1024 and x["temperature"] == 0 for x in c.calls)
 
 
 def test_throttle(tmp_path):
@@ -108,7 +108,7 @@ def test_throttle(tmp_path):
 
 def test_error_rows_are_retried(tmp_path):
     out = tmp_path / "out.jsonl"
-    out.write_text(json.dumps({"id": "p0", "error": "boom"}) + "\n" + json.dumps({"id": "p1", "error": None}) + "\n")
+    out.write_text(json.dumps({"id": "p0", "error": "boom"}) + "\n" + json.dumps({"id": "p1", "error": None, "max_tokens": 1024}) + "\n")
     c = Fake()
     _run(tmp_path, n=3, client=c)
     assert [x["messages"][0]["content"] for x in c.calls] == ["q0", "q2"]
@@ -118,7 +118,7 @@ def test_error_rows_are_retried(tmp_path):
 
 def test_truncated_last_line_tolerated(tmp_path):
     out = tmp_path / "out.jsonl"
-    out.write_text(json.dumps({"id": "p0", "error": None}) + '\n{"id": "p1", "er')
+    out.write_text(json.dumps({"id": "p0", "error": None, "max_tokens": 1024}) + '\n{"id": "p1", "er')
     _run(tmp_path, n=2)
     assert sorted(r["id"] for r in _rows(out)) == ["p0", "p1"]
 
@@ -128,3 +128,40 @@ def test_5xx_retried_once(tmp_path):
     c = Fake([err])
     r = _rows(_run(tmp_path, n=1, client=c))
     assert len(r) == 1 and r[0]["error"] is None and len(c.calls) == 2
+
+
+def _legacy(i, ct, **kw):
+    return {"id": f"p{i}", "error": None, "completion_tokens": ct, **kw}
+
+
+def test_is_done():
+    assert rt.MAX_TOKENS == 1024
+    assert not rt.is_done(_legacy(0, 300))  # legacy cut
+    assert not rt.is_done(_legacy(0, 450))
+    assert rt.is_done(_legacy(0, 299))  # legacy short
+    assert not rt.is_done(_legacy(0, None))
+    assert rt.is_done({"id": "p", "error": None, "max_tokens": 1024, "completion_tokens": 1024})  # new row
+    assert not rt.is_done({"id": "p", "error": "boom", "max_tokens": 1024})
+    assert not rt.is_done(_legacy(0, 10, error="boom"))
+
+
+def test_new_rows_record_cap_and_finish_reason(tmp_path):
+    r = _rows(_run(tmp_path, n=1))[0]
+    assert r["max_tokens"] == 1024 and r["finish_reason"] == "stop"
+
+
+def test_resume_reruns_only_cut_legacy_rows(tmp_path):
+    out = tmp_path / "out.jsonl"
+    out.write_text("".join(json.dumps(r) + "\n" for r in
+                           [_legacy(0, 50, content="a"), _legacy(1, 300, content="cut"), _legacy(2, 120, content="c"),
+                            _legacy(3, 300, content="cut")]))
+    c = Fake()
+    _run(tmp_path, n=4, client=c)
+    assert [x["messages"][0]["content"] for x in c.calls] == ["q1", "q3"]
+    rows = _rows(out)
+    assert sorted(r["id"] for r in rows) == ["p0", "p1", "p2", "p3"]  # one row per id
+    by = {r["id"]: r for r in rows}
+    assert by["p0"]["content"] == "a" and by["p1"]["max_tokens"] == 1024 and by["p3"]["max_tokens"] == 1024
+    c2 = Fake()
+    _run(tmp_path, n=4, client=c2)  # now everything is done
+    assert c2.calls == [] and len(_rows(out)) == 4
