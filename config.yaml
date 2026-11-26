@@ -18,8 +18,10 @@ model_list:
       extra_body: {"chat_template_kwargs": {"enable_thinking": false}}
   - model_name: large
     litellm_params:
-      model: groq/llama-3.3-70b-versatile
+      model: groq/openai/gpt-oss-120b
       api_key: os.environ/GROQ_API_KEY
+      reasoning_effort: low
+      extra_body: {"include_reasoning": false}
 
 router_settings:
   fallbacks:

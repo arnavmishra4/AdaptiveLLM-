@@ -114,7 +114,7 @@ Prometheus :9090 <-- vLLM / LiteLLM / DCGM Exporter --> Grafana :3000
 
 ## Deploy the self-hosted tiers on Modal
 
-The `small`, `medium` and `medium-eagle` tiers run as vLLM servers on [Modal](https://modal.com). `large` is Groq-hosted Llama 3.3 70B.
+The `small`, `medium` and `medium-eagle` tiers run as vLLM servers on [Modal](https://modal.com). `large` is Groq-hosted `openai/gpt-oss-120b` with low reasoning effort. Groq's free limits for it are 1,000 requests/day and 8,000 tokens/minute.
 
 1. Create the Modal secret that holds the Hugging Face token and the bearer key for the vLLM endpoints:
 
