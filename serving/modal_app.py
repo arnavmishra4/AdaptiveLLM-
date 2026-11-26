@@ -31,12 +31,12 @@ COMMON = dict(
 EAGLE = '{"model":"RedHatAI/Qwen3-8B-speculator.eagle3","method":"eagle3","num_speculative_tokens":5}'
 
 
-def _serve(model: str, *extra: str) -> None:
+def _serve(model: str, *extra: str, mem: str = "0.9") -> None:
     cmd = [
         "vllm", "serve", model,
         "--host", "0.0.0.0", "--port", "8000",
         "--max-model-len", "4096",
-        "--gpu-memory-utilization", "0.9",
+        "--gpu-memory-utilization", mem,
         "--api-key", "$VLLM_API_KEY",
         *extra,
     ]
@@ -61,4 +61,5 @@ def medium():
 @modal.concurrent(max_inputs=32)
 @modal.web_server(port=8000, startup_timeout=15 * 60)
 def medium_eagle():
-    _serve("Qwen/Qwen3-8B", "--speculative-config", f"'{EAGLE}'")
+    # The draft model adds ~1 GiB; at 0.9 only 0.14 GiB KV cache remains on a 24 GB GPU (< 0.58 GiB for 4096 tokens).
+    _serve("Qwen/Qwen3-8B", "--speculative-config", f"'{EAGLE}'", mem="0.95")
