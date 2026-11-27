@@ -12,6 +12,8 @@ from pathlib import Path
 import httpx
 import numpy as np
 
+from bench.metrics_parse import modal_headers
+
 USER_ID = "bench-live"  # fixed so every run shares one cache namespace
 
 
@@ -50,7 +52,7 @@ def _level(client, url, bodies, c):
 def cold_start_s(url, key=None):
     """Seconds for one request to a scaled-to-zero endpoint (wait ~3 min idle first)."""
     t0 = time.perf_counter()
-    httpx.get(url, headers={"Authorization": f"Bearer {key}"} if key else {}, timeout=600).raise_for_status()
+    httpx.get(url, headers={**({"Authorization": f"Bearer {key}"} if key else {}), **modal_headers()}, timeout=600).raise_for_status()
     return time.perf_counter() - t0
 
 

@@ -37,6 +37,8 @@ python -m demo.export --date 2026-11-27
 | `LITELLM_URL`, `LITELLM_MASTER_KEY` | only when `DEMO_BACKEND=litellm` |
 | `ALLOWED_ORIGINS` | your Vercel URL, e.g. `https://<project>.vercel.app` |
 
+With `DEMO_BACKEND=litellm`, the LiteLLM host also needs `MODAL_KEY` and `MODAL_SECRET` in its environment (it forwards them to Modal).
+
 Live caps: 30 runs per day overall, 5 per IP per day.
 
 ## 4. Static page (Vercel)

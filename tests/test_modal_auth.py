@@ -25,3 +25,27 @@ def test_litellm_sends_modal_auth_headers():
     for m in own:
         assert m["litellm_params"]["extra_headers"] == {
             "Modal-Key": "os.environ/MODAL_KEY", "Modal-Secret": "os.environ/MODAL_SECRET"}, m["model_name"]
+
+
+def test_bench_tools_send_modal_headers(monkeypatch):
+    from bench import live, metrics_parse
+
+    seen = []
+
+    def fake_get(url, headers=None, timeout=None):
+        seen.append(headers)
+        return type("R", (), {"text": "", "raise_for_status": lambda self: None})()
+
+    monkeypatch.setattr("httpx.get", fake_get)
+    monkeypatch.setenv("SMALL_URL", "http://x/v1")
+    monkeypatch.setenv("VLLM_API_KEY", "k")
+    monkeypatch.setenv("MODAL_KEY", "mk")
+    monkeypatch.setenv("MODAL_SECRET", "ms")
+    metrics_parse.fetch_metrics("small")
+    live.cold_start_s("http://x", "k")
+    for h in seen:
+        assert h["Modal-Key"] == "mk" and h["Modal-Secret"] == "ms" and h["Authorization"] == "Bearer k"
+    monkeypatch.delenv("MODAL_KEY")
+    seen.clear()
+    live.cold_start_s("http://x", "k")
+    assert seen == [{"Authorization": "Bearer k"}]

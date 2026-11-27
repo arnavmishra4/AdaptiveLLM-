@@ -42,13 +42,19 @@ def decode_rate(completion_tokens, latency_s, ttft_s):
     return completion_tokens / (latency_s - ttft_s)
 
 
+def modal_headers():
+    """Modal proxy auth headers from env, empty when not set."""
+    k, sec = os.environ.get("MODAL_KEY"), os.environ.get("MODAL_SECRET")
+    return {"Modal-Key": k, "Modal-Secret": sec} if k and sec else {}
+
+
 def fetch_metrics(tier):
     """Metrics text for a self-hosted tier, or None if the tier/URL env is not set. Raises on HTTP errors."""
     url = os.environ.get(_URL_ENV.get(tier, ""), "")
     if not url:
         return None
     base = url.rstrip("/").removesuffix("/v1")
-    r = httpx.get(base + "/metrics", headers={"Authorization": f"Bearer {os.environ.get('VLLM_API_KEY', '')}"},
+    r = httpx.get(base + "/metrics", headers={"Authorization": f"Bearer {os.environ.get('VLLM_API_KEY', '')}", **modal_headers()},
                   timeout=60)
     r.raise_for_status()
     return r.text
