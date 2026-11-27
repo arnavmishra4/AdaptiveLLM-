@@ -22,8 +22,31 @@ model_list:
       api_key: os.environ/GROQ_API_KEY
       reasoning_effort: low
       extra_body: {"include_reasoning": false}
+  - model_name: large
+    litellm_params:
+      model: groq/openai/gpt-oss-120b
+      api_key: os.environ/GROQ_API_KEY_2
+      reasoning_effort: low
+      extra_body: {"include_reasoning": false}
+  - model_name: large
+    litellm_params:
+      model: groq/openai/gpt-oss-120b
+      api_key: os.environ/GROQ_API_KEY_3
+      reasoning_effort: low
+      extra_body: {"include_reasoning": false}
+  - model_name: large
+    litellm_params:
+      model: groq/openai/gpt-oss-120b
+      api_key: os.environ/GROQ_API_KEY_4
+      reasoning_effort: low
+      extra_body: {"include_reasoning": false}
 
 router_settings:
+  # Several Groq keys share the `large` route: a key that hits its rate limit cools down
+  # and the request is retried on another one.
+  num_retries: 4
+  allowed_fails: 1
+  cooldown_time: 60
   fallbacks:
     - {"small": ["medium", "large"]}
     - {"medium": ["large"]}
