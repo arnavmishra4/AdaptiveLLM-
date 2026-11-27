@@ -121,14 +121,14 @@ def test_pick_tier_exception_is_traced(wired, monkeypatch):  # noqa: F811
     assert len(calls) == 1 and "router died" in calls[0]["error"] and calls[0]["tier"] == "unrouted"
 
 
-def test_cache_check_exception_is_traced(wired, monkeypatch):  # noqa: F811
+def test_model_call_exception_is_traced(wired, monkeypatch):  # noqa: F811
     cache, install, client = wired
     calls = _recorder(monkeypatch)
 
-    def boom(*a):
-        raise RuntimeError("cache down")
+    def boom(**kw):
+        raise RuntimeError("litellm down")
 
-    monkeypatch.setattr(chat_app, "cache_check", boom)
+    monkeypatch.setattr(chat_app, "llm_create", boom)
     quiet = TestClient(chat_app.app, raise_server_exceptions=False)
-    assert quiet.post("/chat", json={"text": "hello there"}).status_code == 500
-    assert len(calls) == 1 and "cache down" in calls[0]["error"]
+    assert quiet.post("/chat", json={"text": "hello there", "use_tools": False}).status_code == 500
+    assert len(calls) == 1 and "litellm down" in calls[0]["error"]
