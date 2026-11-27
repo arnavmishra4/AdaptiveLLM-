@@ -81,7 +81,7 @@ def test_429_backoff_then_stop(tmp_path):
     assert e.value.code != 0
     assert len(_rows(out)) == 2
     assert len(c.calls) == 2 + 5
-    assert [x for x in sleeps if x >= 1] == [1, 2, 4, 8]  # no sleep after the 5th failure
+    assert [x for x in sleeps if x >= 1] == [15, 30, 45, 60]  # outlasts the 60 s token window; none after the 5th
     _run(tmp_path, client=Fake())  # rerun resumes
     assert len(_rows(out)) == 5
 

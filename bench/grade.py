@@ -169,7 +169,7 @@ def grade_file(prompts_path, answers_path, reference_answers_path, out_path, cli
                         if tries >= 5:
                             f.flush()
                             raise SystemExit(f"judge rate limit or wrong judge model after 5 tries; rerun to resume ({out_path})")
-                        sleep(2 ** (tries - 1))
+                        sleep(15 * tries)  # Groq limits tokens per 60 s window
                     except ValueError:
                         ok = None
                         break

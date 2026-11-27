@@ -148,7 +148,7 @@ def run_tier(prompts_path, tier, out_path, rpm, tpm, warmup=True, client=None, s
                     if rate_tries >= 5:
                         f.flush()
                         raise SystemExit(f"rate limit (or daily cap) after 5 tries; rerun to resume ({out_path})")
-                    sleep(2 ** (rate_tries - 1))
+                    sleep(15 * rate_tries)  # Groq limits tokens per 60 s window
                 except (openai.APITimeoutError, openai.APIConnectionError, openai.InternalServerError) as e:
                     timeouts += 1  # timeout / dropped connection / 5xx (cold Modal): retry once
                     if timeouts > 1:
