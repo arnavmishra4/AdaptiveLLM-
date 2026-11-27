@@ -10,6 +10,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
 <style>
 :root{
   --bg:#000000; --surface:#0B0D12; --ink:#EDEFF2;
@@ -259,7 +260,7 @@ input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
     <div class="ask-wrap">
       <div class="ask">
         <label for="q" class="vh">Your prompt</label>
-        <textarea id="q" rows="2" placeholder="Pick an example, or type your own"></textarea>
+        <textarea id="q" rows="2" maxlength="2000" placeholder="Pick an example, or type your own"></textarea>
         <div class="ask-row">
           <div class="chips" id="ex"></div>
           <div class="mode" role="group" aria-label="Mode">
@@ -373,7 +374,7 @@ input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
 
 <script src="config.js"></script>
 <script>
-fetch("demo.json").then(r=>r.json()).then(D=>{
+fetch("demo.json").then(r=>{if(!r.ok) throw new Error("demo.json "+r.status); return r.json();}).then(D=>{
 const STREAM=D.stream, EX=D.examples, LOAD=D.load, BYTYPE=D.bytype;
 const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
 const $=id=>document.getElementById(id);
@@ -477,9 +478,9 @@ const setMode=m=>{mode=m;$("m-rec").setAttribute("aria-pressed",m==="rec");$("m-
 $("m-rec").onclick=()=>setMode("rec"); $("m-live").onclick=()=>setMode("live");
 $("go").onclick=route;
 
-function render(el,text,final){
-  if(!final||!window.marked){el.textContent=text; const c=document.createElement("span");c.className="caret";if(!final)el.appendChild(c);return;}
-  const m=[]; let t=text.replace(/\\\[|\\\]/g,"$$$$").replace(/\\\(|\\\)/g,"$$"); t=t.replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/g,x=>{m.push(x);return "@@"+(m.length-1)+"@@";}); el.innerHTML=marked.parse(t).replace(/@@(\d+)@@/g,(_,i)=>m[i]);
+function render(el,text,final,untrusted){
+  if(!final||!window.marked||(untrusted&&!window.DOMPurify)){el.textContent=text; const c=document.createElement("span");c.className="caret";if(!final)el.appendChild(c);return;}
+  const m=[]; let t=text.replace(/\\\[|\\\]/g,"$$$$").replace(/\\\(|\\\)/g,"$$"); t=t.replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/g,x=>{m.push(x);return "@@"+(m.length-1)+"@@";}); const h=marked.parse(t).replace(/@@(\d+)@@/g,(_,i)=>m[i]); el.innerHTML=untrusted?DOMPurify.sanitize(h,{FORBID_TAGS:["img","style"]}):h;  // no images: a steered answer could load any URL
   window.renderMathInElement&&renderMathInElement(el,{delimiters:[{left:"$$",right:"$$",display:true},{left:"$",right:"$",display:false}],throwOnError:false});
 }
 let pend, ctl, liveT=[];
@@ -516,6 +517,7 @@ function route(){
     decide(pickK,e.probs);
     pend=setTimeout(()=>lanes(e,pickK), reduce?0:900);
   } else if(!text) note(`Type a prompt first, or pick an example. ${toExamples}`);
+  else if(text.length>2000) note(`That prompt is ${text.length.toLocaleString()} characters; live runs take up to 2,000. ${toExamples}`);
   else if(!window.DEMO_API) note(`Live mode isn't connected right now, so typed prompts can't run. ${toExamples}`);
   else live(text);
   $("stage").scrollIntoView({behavior:reduce?"auto":"smooth",block:"start"});
@@ -568,11 +570,11 @@ function liveLane(ix,isPick){
     tier(tier){k=tier; const t=TIERS.find(x=>x.k===tier); q(".lane-name").textContent=t.name; q(".lane-model").textContent=t.model; d.style.setProperty("--c",t.c);},
     token(s){ln.waiting=false; text+=s; render(out,text,false); out.scrollTop=out.scrollHeight;
       tr.style.left=`calc(${Math.min(.95,text.length/1200)} * (100% - 32px) + 10px)`;},  // ~300 tokens max, so ~1,200 characters
-    done(ev){ln.end(); render(out,text,true); flap(q(".clk"),ev.latency_s.toFixed(1)+"s");
+    done(ev){ln.end(); render(out,text,true,true); flap(q(".clk"),ev.latency_s.toFixed(1)+"s");
       flap(q(".cst"),ev.cost==null?"n/a":"$"+ev.cost.toFixed(5));
       tr.style.left=`calc(100% - 22px)`; q(".done").style.opacity=1; stamp("Not graded live");
       q(".why").innerHTML=breakdown(k,ev); setTimeout(()=>q(".why").querySelectorAll(".tl i").forEach(i=>i.style.width=i.dataset.w+"%"),40);},
-    fail(m){ln.end(); if(text) render(out,text,true); else out.textContent=""; stamp(m);},
+    fail(m){ln.end(); if(text) render(out,text,true,true); else out.textContent=""; stamp(m);},
     end(){ln.fin=true; ln.waiting=false; clearInterval(id);}};
   const gpu=()=>{if(ln.waiting&&!text) out.textContent=`GPU starting… ${Math.round(secs())} s`;};
   ln.wait=()=>{ln.waiting=true; gpu();};
@@ -714,7 +716,8 @@ function speedRace(final){
   })(final?t0+60000:t0);
 }
 $("race2").onclick=()=>speedRace(); speedRace(true);
-});
+}).catch(err=>{console.error(err);
+  document.querySelector(".ask-wrap").insertAdjacentHTML("beforebegin",`<p class="note" role="alert">Couldn't load the benchmark data. Try reloading the page.</p>`);});
 </script>
 <script>
 (function(){

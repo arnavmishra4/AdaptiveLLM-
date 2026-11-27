@@ -38,9 +38,11 @@ def _serve(handler):
     return srv
 
 
-def run_page(tmp_path, act="", api="", budget=8000):
+def run_page(tmp_path, act="", api="", budget=8000, drop=()):
     site = tmp_path / "site"
     shutil.copytree(WEB, site, ignore=shutil.ignore_patterns("vercel.json"))
+    for name in drop:
+        (site / name).unlink()
     html = (site / "index.html").read_text()
     html = html.replace("<head>", "<head>" + SHIM, 1)
     if act:
@@ -94,7 +96,7 @@ EVENTS = [
 ]
 
 
-def _stub(status=200, events=EVENTS):
+def _stub(status=200, events=EVENTS, hits=None):
     class Stub(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -114,6 +116,8 @@ def _stub(status=200, events=EVENTS):
 
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if hits is not None:
+                hits.append(self.path)
             if self.path == "/route":
                 self._head(200, "application/json")
                 self.wfile.write(json.dumps({"pick": "medium-eagle", "probs": {"small": .2, "medium": .7, "large": .1},
@@ -170,3 +174,42 @@ def test_live_mode_gpu_starting(tmp_path):
         stub.shutdown()
     assert "Uncaught" not in log
     assert re.search(r"<title>SAW GPU starting\D*\d+ s", dom)
+
+
+def _live(tmp_path, stub, prompt_js, extra=""):
+    try:
+        return run_page(tmp_path, extra + f'$("q").value={prompt_js}; $("go").click();',
+                        api=f"http://127.0.0.1:{stub.server_address[1]}")
+    finally:
+        stub.shutdown()
+
+
+def test_live_answer_html_is_sanitised(tmp_path):
+    bad = '<img src=x onerror="document.title=\'pwned\'"> **bold**'
+    ev = [e if e.get("type") != "token" or e["lane"] != "pick" else {**e, "text": bad} for e in EVENTS]
+    stub = _stub(events=ev)
+    try:  # wait for the CDN copies of marked and DOMPurify so the sanitising path (not the plain-text fallback) runs
+        dom, log = run_page(tmp_path, '(function w(){ if(!window.DOMPurify||!window.marked) return setTimeout(w,50);'
+                                      ' $("q").value="Write a haiku about trains"; $("go").click(); })();',
+                            api=f"http://127.0.0.1:{stub.server_address[1]}")
+    finally:
+        stub.shutdown()
+    assert "Uncaught" not in log
+    assert "pwned" not in re.findall(r"<title>([^<]*)", dom)[0]
+    lanes = dom[dom.index('id="lanes"'):dom.index('id="score"')]
+    assert "<img" not in lanes and "<strong>bold</strong>" in lanes
+
+
+def test_overlong_prompt_never_reaches_api(tmp_path):
+    hits = []
+    dom, log = _live(tmp_path, _stub(hits=hits), '"x".repeat(2001)')
+    assert "Uncaught" not in log
+    assert hits == []
+    assert "live runs take up to 2,000" in dom and '<article class="lane' not in dom
+    assert 'maxlength="2000"' in dom
+
+
+def test_missing_data_shows_message(tmp_path):
+    dom, log = run_page(tmp_path, drop=["demo.json"])
+    assert "Uncaught" not in log
+    assert "Couldn't load the benchmark data" in dom
