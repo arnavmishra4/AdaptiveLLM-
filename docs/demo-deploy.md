@@ -25,7 +25,17 @@ python -m demo.export --date 2026-11-27
 
 ## 3. Live API (Hugging Face Space)
 
-`demo/api` is a Docker Space (the front matter in its README configures it). Push that folder to a Space and add these as Space secrets:
+The API is a Docker Space. A Space builds from its own repo root, which must hold the Dockerfile and the README (its front matter configures the Space), so assemble that folder first:
+
+```bash
+python demo/api/build_space.py          # writes dist/space/ (git-ignored)
+cd dist/space
+git init -b main && git add . && git commit -m "Demo API"
+git remote add space https://huggingface.co/spaces/<user>/<space>
+git push --force space main
+```
+
+`dist/space/` holds `Dockerfile` and `README.md` at the top and the app, router, cost code and prices at their repo paths, which is what the Dockerfile copies. Re-run the script after any change to those files. Then add these as Space secrets:
 
 | Env | Meaning |
 | --- | --- |

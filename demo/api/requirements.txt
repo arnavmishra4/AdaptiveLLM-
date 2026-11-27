@@ -1,9 +1,11 @@
-fastapi
-uvicorn
-openai
-pydantic
-pyyaml
-joblib
-numpy
-scikit-learn
-sentence-transformers
+# versions match the local .venv; scikit-learn must match the version router.joblib was pickled with
+# torch==2.15.0 is installed by the Dockerfile from the CPU wheel index
+fastapi==0.165.0
+uvicorn==0.54.0
+openai==3.60.0
+pydantic==2.14.4
+pyyaml==6.0.4
+joblib==1.6.0
+numpy==2.4.6
+scikit-learn==1.9.1
+sentence-transformers==6.3.0
