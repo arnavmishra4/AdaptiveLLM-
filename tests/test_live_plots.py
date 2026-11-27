@@ -51,3 +51,21 @@ def test_levels_use_distinct_user_ids(tmp_path):
     live.run(str(tmp_path / "t.jsonl"), str(tmp_path), "http://x", levels=(1, 8), warmup=1,
              client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert "bench-live-c1" in seen and "bench-live-c8" in seen and "bench-live" not in seen
+
+
+def test_live_counts_tiers_served_models_and_cache_hits(tmp_path):
+    (tmp_path / "t.jsonl").write_text("".join(json.dumps({"id": str(i), "messages": [{"role": "user", "content": f"q{i}"}]}) + "\n" for i in range(3)))
+    replies = iter([{"model_used": "small", "served_model": "openai/Qwen/Qwen2.5-1.5B-Instruct", "cache_hit": False},
+                    {"model_used": "medium", "served_model": "groq/openai/gpt-oss-120b", "cache_hit": False},
+                    {"model_used": "cache", "cache_hit": True}])
+
+    def handler(req):
+        if json.loads(req.content)["user_id"].endswith("warmup"):
+            return httpx.Response(200, json={}, headers={"X-Server-Time": "0.1"})
+        return httpx.Response(200, json=next(replies), headers={"X-Server-Time": "0.1"})
+
+    d = live.run(str(tmp_path / "t.jsonl"), str(tmp_path), "http://x", levels=(1,), warmup=1,
+                 client=httpx.Client(transport=httpx.MockTransport(handler)))["levels"]["1"]
+    assert d["tiers"] == {"small": 1, "medium": 1, "cache": 1}
+    assert d["served_models"] == {"openai/Qwen/Qwen2.5-1.5B-Instruct": 1, "groq/openai/gpt-oss-120b": 1}
+    assert d["cache_hits"] == 1

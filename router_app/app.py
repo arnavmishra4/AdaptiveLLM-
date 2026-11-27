@@ -48,7 +48,10 @@ def llm_create(**kwargs):
     global _client
     if _client is None:
         _client = OpenAI(base_url=LITELLM_URL, api_key=os.environ["LITELLM_MASTER_KEY"])
-    return _client.chat.completions.create(**kwargs)
+    raw = _client.chat.completions.with_raw_response.create(**kwargs)
+    resp = raw.parse()
+    resp.model = raw.headers.get("x-litellm-model-name", resp.model)  # the model that actually answered
+    return resp
 
 
 _router = None
@@ -149,7 +152,8 @@ async def _answer(req, messages, model_choice, ns, ctx, started):
     if req.use_tools:
         kwargs["tools"] = await get_mcp_tools_as_openai_schema()
 
-    message = (await asyncio.to_thread(llm_create, **kwargs)).choices[0].message
+    resp = await asyncio.to_thread(llm_create, **kwargs)
+    message = resp.choices[0].message
     used_tools = False
     while message.tool_calls:
         used_tools = True
@@ -158,7 +162,8 @@ async def _answer(req, messages, model_choice, ns, ctx, started):
             args = json.loads(tool_call.function.arguments or "{}")
             result = await call_mcp_tool(tool_call.function.name, args)
             messages.append({"role": "tool", "tool_call_id": tool_call.id, "content": result})
-        message = (await asyncio.to_thread(llm_create, **kwargs)).choices[0].message
+        resp = await asyncio.to_thread(llm_create, **kwargs)
+        message = resp.choices[0].message
 
     if not message.content:
         _trace(req, model_choice, False, started, None, "model returned no content")
@@ -167,7 +172,8 @@ async def _answer(req, messages, model_choice, ns, ctx, started):
     if should_cache(used_tools, req.text):
         await asyncio.to_thread(cache_save, req.text, message.content, ns, ctx)
     _trace(req, model_choice, False, started, message.content, None)
-    return _timed({"reply": message.content, "model_used": model_choice, "cache_hit": False}, started)
+    return _timed({"reply": message.content, "model_used": model_choice, "served_model": getattr(resp, "model", None),
+                   "cache_hit": False}, started)
 
 
 def _timed(body: dict, started: float) -> JSONResponse:

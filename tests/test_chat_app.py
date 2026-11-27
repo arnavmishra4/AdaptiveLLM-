@@ -142,3 +142,15 @@ def test_concurrent_requests_overlap(monkeypatch):
     took, rs = asyncio.run(go())
     assert all(r.status_code == 200 for r in rs)
     assert took < 1.2
+
+
+def test_reply_reports_served_model(wired):
+    cache, install, client = wired
+    m = _msg("hi")
+    llm = install([m])
+    orig = llm.create
+    llm_resp = lambda **kw: types.SimpleNamespace(choices=orig(**kw).choices, model="groq/openai/gpt-oss-120b")
+    import app as a
+    a.llm_create = llm_resp
+    r = client.post("/chat", json={"text": "x", "user_id": "u", "use_tools": False}).json()
+    assert r["served_model"] == "groq/openai/gpt-oss-120b"

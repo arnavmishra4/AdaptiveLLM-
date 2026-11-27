@@ -5,6 +5,7 @@ Idle billing is typed by hand into results/<date>/modal_usage.json: {"idle_cost_
 import argparse
 import json
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -31,7 +32,7 @@ def _level(client, url, bodies, c):
         try:
             r = client.post(f"{url}/chat", json=b, timeout=180)
             r.raise_for_status()
-            return time.perf_counter() - t0, float(r.headers["X-Server-Time"])
+            return time.perf_counter() - t0, float(r.headers["X-Server-Time"]), r.json()
         except Exception:
             return None
     with ThreadPoolExecutor(c) as ex:
@@ -39,7 +40,11 @@ def _level(client, url, bodies, c):
     ok = [r for r in res if r]
     return {"n": len(res), "failures": len(res) - len(ok),
             "e2e_p50_s": _pct([r[0] for r in ok], 50), "e2e_p95_s": _pct([r[0] for r in ok], 95),
-            "server_p50_s": _pct([r[1] for r in ok], 50), "server_p95_s": _pct([r[1] for r in ok], 95)}
+            "server_p50_s": _pct([r[1] for r in ok], 50), "server_p95_s": _pct([r[1] for r in ok], 95),
+            # which tier the router picked and which model really answered, so a fallback shows up here
+            "tiers": dict(Counter(r[2]["model_used"] for r in ok if r[2].get("model_used"))),
+            "served_models": dict(Counter(r[2]["served_model"] for r in ok if r[2].get("served_model"))),
+            "cache_hits": sum(bool(r[2].get("cache_hit")) for r in ok)}
 
 
 def cold_start_s(url, key=None):
