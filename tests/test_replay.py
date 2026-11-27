@@ -102,10 +102,12 @@ def test_errored_selfhosted_row_counts_in_cost_and_latency():
 
 
 def test_cache_overhead_added_to_every_request():
-    base = replay.replay("router_cache", _data(), 1)
-    r = replay.replay("router_cache", _data(), 1, cache_overhead_s=0.5)
-    assert r["p50_s"] == pytest.approx(base["p50_s"] + 0.5)
-    assert r["p95_s"] == pytest.approx(base["p95_s"] + 0.5)
+    d = _data()
+    d["cache_threshold"] = -1.0  # no hits: every request is a miss, which embeds twice (check + save)
+    base = replay.replay("router", d, 1)
+    r = replay.replay("router_cache", d, 1, cache_overhead_s=0.5)
+    assert r["p50_s"] == pytest.approx(base["p50_s"] + 1.0)
+    assert r["p95_s"] == pytest.approx(base["p95_s"] + 1.0)
     # always_small has no cache, so the overhead must not leak in
     assert replay.replay("always_small", _data(), 1, cache_overhead_s=0.5) == replay.replay("always_small", _data(), 1)
 

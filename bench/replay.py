@@ -96,7 +96,8 @@ def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_ov
         failed = row.get("error") is not None
         ok.append(False if failed else bool(passes[t].get(p["id"], False)))
         costs.append(request_cost(row, t, concurrency, data["prices"], gpu))
-        lats.append((row.get("latency_s") or 0.0) + extra)
+        # a miss embeds twice: the lookup, then the save (ponytail: time-sensitive prompts skip the save; counted anyway)
+        lats.append((row.get("latency_s") or 0.0) + extra + (cache_overhead_s if use_cache else 0.0))
     n = len(prompts)
     lo, hi = wilson(sum(ok), n)
     k = [c * 1000 for c in costs]
@@ -145,7 +146,7 @@ def measure_overheads(embed, route, route_v1, route_v3, prompts):
         return (time.perf_counter() - t0) / len(items)
 
     router_oh = mean_s(lambda p: route(p["messages"]), prompts[:50])
-    return {"cache_overhead_s": mean_s(lambda t: embed([t]), texts[:20]) + 0.002,  # + fixed Redis lookup allowance
+    return {"cache_overhead_s": mean_s(lambda t: embed([t]), texts[:20]),  # one embedding; Redis time is in the live run
             "routing_overhead_s": {"router": router_oh, "router_cache": router_oh, "router_cache_eagle": router_oh,
                                    "router_cache_v1default": router_oh,
                                    "router_small_large": router_oh, "prompted_v1": mean_s(route_v1, texts[:20]),
