@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 NUM = re.compile(r"(?<![\w.-])(\d+(?:\.\d+)?)(?:\s?(%|percent|ms|×|x|s))?(?!\w)")
-DATE = re.compile(r"\d{4}-\d\d-\d\d")
+DATE = re.compile(r"\d{4}-\d\d-\d\d|95% intervals?")  # dates and the interval level are not results
 STRUCTURAL = {9, 1, 8, 200, 300}  # strategy count, concurrency levels, test and train sizes
 SCALE = {"%": 100, "percent": 100, "ms": 1000}
 
@@ -96,7 +96,7 @@ def test_checker_flags_percent_word_and_multiplier(tmp_path):
 
 
 def test_checker_allows_structural_integers(tmp_path):
-    r, root = _fake(tmp_path, "9 strategies at concurrency 1 and 8, n=200 train 300; 50% of 0.8123 s.")
+    r, root = _fake(tmp_path, "9 strategies at concurrency 1 and 8, n=200 train 300, 95% intervals; 50% of 0.8123 s.")
     assert unsourced_numbers(r, root) == ["50%"]
 
 

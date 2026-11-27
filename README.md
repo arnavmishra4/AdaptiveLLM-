@@ -4,6 +4,8 @@ A cost-aware LLM gateway. Each request is routed to the cheapest tier that can a
 
 > **Status:** experimental reference implementation. A GPU is optional (the `gpu` Compose profile runs vLLM locally); the default path uses Modal and Groq.
 
+Live demo: https://adaptivellm.vercel.app (recorded mode: replays the real benchmark answers; live mode is off until the GPU endpoints are redeployed). Deploy notes: [docs/demo-deploy.md](docs/demo-deploy.md).
+
 ## Architecture
 
 ```text
@@ -130,9 +132,30 @@ A trained router (embeddings truncated to 96 tokens) picks `small`, `medium` or 
 
 ## Results
 
-Source: results/PENDING/
+Source: results/2026-11-27/
 
-Being re-run: the first test run of the large tier was partly served by a silent fallback to the medium model (see `results/provenance_audit.json`). Numbers return here once the large tier, grading and replay are re-run.
+Test set of 200 prompts, 9 strategies, priced at list price on an L4 GPU (the `cost_per_1k_a10g` column in `summary.csv` has A10G prices). Cost is US dollars per 1k requests. Concurrency 8 assumes 8 requests share one GPU perfectly, so its GPU cost is a lower bound; the Groq large tier is billed per token and costs the same at both levels. Latency is computed from saved per-request latencies plus measured overheads, not measured end to end: the live run (`bench/live.py`) was skipped to save GPU credit. Brackets are 95% intervals.
+
+| Strategy | Accuracy | Cost / 1k, concurrency 1 | Cost / 1k, concurrency 8 | p50 latency | p95 latency |
+|---|---|---|---|---|---|
+| `always_large` (Groq) | 90% [85.1%–93.4%] | 0.186 [0.162–0.210] | 0.186 [0.162–0.210] | 0.73 s | 2.59 s |
+| `always_small` | 47% [40.2%–53.9%] | 0.565 [0.534–0.597] | 0.071 [0.067–0.075] | 2.50 s | 4.22 s |
+| `always_medium` | 63% [56.1%–69.4%] | 2.373 [2.203–2.552] | 0.297 [0.275–0.319] | 9.50 s | 23.20 s |
+| `router_cache_eagle` | 76% [69.6%–81.4%] | 0.564 [0.509–0.623] | 0.164 [0.142–0.189] | 3.11 s | 7.21 s |
+| `router_small_large` | 77% [70.7%–82.3%] | 0.420 [0.384–0.457] | 0.161 [0.138–0.185] | 2.09 s | 3.73 s |
+| `prompted_v1` | 56% [49.1%–62.7%] | 0.483 [0.451–0.519] | 0.084 [0.075–0.095] | 2.58 s | 4.18 s |
+
+**Headline.** At one request per GPU, always sending to the large model on Groq is the cheapest, the fastest (lowest computed p50 and p95) and the most accurate strategy; its accuracy and cost intervals separate from every other strategy. When 8 requests share a GPU, the router's point estimate drops below always-large ($0.164 vs $0.186 per 1k), but the cost intervals overlap and accuracy is clearly lower (76% vs 90%). Under this cost model the break-even concurrency for `router_cache_eagle` against `always_large` lies between the two measured levels, toward the upper end, so routing only pays off on a well-shared GPU, and then trades accuracy for a small saving. The open-ended and code prompts are judged by the large model against its own answer, which inflates its score there (see Method and limits).
+
+**EAGLE-3.** Speculative decoding on the medium model gave a 1.89× throughput speedup (56.5 vs 29.9 tok/s), with a 30.8% draft acceptance rate. Median latency fell from 9.50 s to 5.26 s and accuracy was unchanged at 63% with and without it (`eagle.json`).
+
+**Routing share.** The trained router (`router_cache_eagle`) sent 51% of prompts to small, 12% to medium-eagle and 37% to large; the two-tier `router_small_large` sent 51% to small and 49% to large. The prompted router `prompted_v1` sent 84% to small, which is why it is cheap and inaccurate. The trained router adds 13.4 ms per request, against 405 ms for `prompted_v1` and 227 ms for `prompted_3tier`, which call an LLM to decide (`overheads.json`).
+
+**Router quality.** In cross-validation on the 300 training labels the router reached 60.3% accuracy at picking the right tier, above the majority-class baseline (46.7%) but below simply picking the most common tier per prompt category (64.0%) (`results/router_cv.json`). The router did not beat the category baseline; the likely cause is too few training labels.
+
+**Cache.** At the tuned threshold the cache hit rate is 0%, so `router_cache` costs the same as `router` and only adds the lookup time (342 ms). The v1 default threshold's false-hit rates are in Method and limits.
+
+Plots: [cost vs quality](results/2026-11-27/cost_vs_quality.png), [routing share](results/2026-11-27/routing_share.png), [cache curve](results/2026-11-27/cache_curve.png).
 
 ## Method and limits
 
