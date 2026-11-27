@@ -14,8 +14,8 @@
     "large": 0.335
   },
   "prompted_v1": {
-    "large": 0.135,
-    "small": 0.865
+    "small": 0.85,
+    "large": 0.15
   },
   "prompted_3tier": {
     "small": 0.99,
@@ -37,5 +37,9 @@
     "small": 0.495,
     "medium": 0.31,
     "cache": 0.195
+  },
+  "router_small_large": {
+    "small": 0.615,
+    "large": 0.385
   }
 }

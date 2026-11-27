@@ -1,11 +1,12 @@
 {
-  "cache_overhead_s": 0.34026531665399673,
+  "cache_overhead_s": 0.32356019170070066,
   "routing_overhead_s": {
-    "router": 0.015790987499058246,
-    "router_cache": 0.015790987499058246,
-    "router_cache_eagle": 0.015790987499058246,
-    "router_cache_v1default": 0.015790987499058246,
-    "prompted_v1": 0.3867878937511705,
-    "prompted_3tier": 0.2519227937504184
+    "router": 0.01401617499999702,
+    "router_cache": 0.01401617499999702,
+    "router_cache_eagle": 0.01401617499999702,
+    "router_cache_v1default": 0.01401617499999702,
+    "router_small_large": 0.01401617499999702,
+    "prompted_v1": 0.3779736104013864,
+    "prompted_3tier": 0.21867885625106281
   }
 }
