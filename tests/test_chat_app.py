@@ -154,3 +154,15 @@ def test_reply_reports_served_model(wired):
     a.llm_create = llm_resp
     r = client.post("/chat", json={"text": "x", "user_id": "u", "use_tools": False}).json()
     assert r["served_model"] == "groq/openai/gpt-oss-120b"
+
+
+def test_cache_down_still_answers(wired):
+    cache, install, client = wired
+    install([_msg("answer")])
+
+    def down(*a):
+        raise ConnectionError("cache unreachable")
+    import app as a
+    a.cache_check, a.cache_save = down, down
+    r = client.post("/chat", json={"text": "x", "user_id": "u", "use_tools": False})
+    assert r.status_code == 200 and r.json()["reply"] == "answer"

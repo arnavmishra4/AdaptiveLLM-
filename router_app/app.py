@@ -119,6 +119,15 @@ async def call_mcp_tool(tool_name: str, arguments: dict) -> str:
             return result.content[0].text if result.content else ""
 
 
+def _optional(fn, *args):
+    """The cache is an optimisation: if it is down, answer without it."""
+    try:
+        return fn(*args)
+    except Exception as e:
+        log.warning("cache unavailable: %r", e)
+        return None
+
+
 def _trace(req, tier, cache_hit, started, reply, error):
     try:
         trace_chat(user_id=req.user_id, text=req.text, tier=tier, cache_hit=cache_hit,
@@ -133,7 +142,7 @@ async def chat(req: ChatRequest):
     tier = req.tier_override or "unrouted"
     try:
         ns, ctx = namespace(req.user_id), context_hash(req.history)
-        cached = await asyncio.to_thread(cache_check, req.text, ns, ctx)
+        cached = await asyncio.to_thread(_optional, cache_check, req.text, ns, ctx)
         if cached:
             tier = "cache"
             _trace(req, tier, True, started, cached, None)
@@ -170,7 +179,7 @@ async def _answer(req, messages, model_choice, ns, ctx, started):
         return JSONResponse(status_code=502, content={"error": "model returned no content", "model_used": model_choice})
 
     if should_cache(used_tools, req.text):
-        await asyncio.to_thread(cache_save, req.text, message.content, ns, ctx)
+        await asyncio.to_thread(_optional, cache_save, req.text, message.content, ns, ctx)
     _trace(req, model_choice, False, started, message.content, None)
     return _timed({"reply": message.content, "model_used": model_choice, "served_model": getattr(resp, "model", None),
                    "cache_hit": False}, started)
