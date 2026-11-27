@@ -67,6 +67,12 @@ def _tok_s(path):
     return statistics.median(vals) if vals else None
 
 
+def _median(path, key):
+    with open(path) as f:
+        vals = [r[key] for r in map(json.loads, f) if r.get("error") is None and r.get(key) is not None]
+    return statistics.median(vals) if vals else None
+
+
 def write_eagle_report(results_dir, unsupported_file="results/eagle_unsupported.txt", answers_dir=None):
     """Write <results_dir>/eagle.json from the medium / medium-eagle answers and the run_tier metrics sidecar."""
     d, unsupported = Path(results_dir), Path(unsupported_file)
@@ -83,6 +89,11 @@ def write_eagle_report(results_dir, unsupported_file="results/eagle_unsupported.
             rep["acceptance_rate"] = json.loads(side.read_text()).get("acceptance_rate")
         rep["tok_s_with"] = _tok_s(with_f)
         rep["tok_s_without"] = _tok_s(without_f) if without_f.exists() else None
+        if rep["tok_s_with"] and rep["tok_s_without"]:
+            rep["speedup"] = rep["tok_s_with"] / rep["tok_s_without"]
+        for k in ("latency_s", "ttft_s"):
+            rep[f"p50_{k}_with"] = _median(with_f, k)
+            rep[f"p50_{k}_without"] = _median(without_f, k) if without_f.exists() else None
         missing = [k for k in ("acceptance_rate", "tok_s_with", "tok_s_without") if rep[k] is None]
         if missing:
             rep["error"] = "missing: " + ", ".join(missing)

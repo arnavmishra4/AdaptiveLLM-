@@ -1,3 +1,4 @@
+import pytest
 import json
 from pathlib import Path
 
@@ -139,3 +140,13 @@ def test_eagle_report_reads_answers_dir(tmp_path):
     _ans(ans / "answers_medium-eagle.jsonl", "medium-eagle", 70)
     d = mp.write_eagle_report(tmp_path, answers_dir=ans, unsupported_file=tmp_path / "nope.txt")
     assert d["supported"] is True and (tmp_path / "eagle.json").exists()
+
+
+def test_eagle_report_has_speedup_and_latency(tmp_path):
+    _ans(tmp_path / "answers_medium.jsonl", "medium", 40)        # decode 40/(2-1)=40 tok/s
+    _ans(tmp_path / "answers_medium-eagle.jsonl", "medium-eagle", 70)
+    _side(tmp_path / "answers_medium-eagle.jsonl", 3, 10)
+    d = mp.write_eagle_report(tmp_path, unsupported_file=tmp_path / "nope.txt")
+    assert d["speedup"] == pytest.approx(70 / 40)
+    assert d["p50_latency_s_with"] == 2.0 and d["p50_latency_s_without"] == 2.0
+    assert d["p50_ttft_s_with"] == 1.0 and d["p50_ttft_s_without"] == 1.0
