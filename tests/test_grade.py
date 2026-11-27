@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import pytest
+
 from bench import grade as g
 from bench.label import make_labels
 
@@ -43,8 +45,13 @@ def test_large_reference_passes_without_call():
     assert g.judge_open({**P, "source": "open"}, a, a, NoCall()) is True
 
 
-def _judge(word):
-    return NS(chat=NS(completions=NS(create=lambda **kw: NS(choices=[NS(message=NS(content=word))]))))
+def _judge(word, served="groq/openai/gpt-oss-120b", calls=None):
+    def create(**kw):
+        if calls is not None:
+            calls.append(kw)
+        return NS(headers={"x-litellm-model-name": served, "x-litellm-model-api-base": "https://api.groq.com"},
+                  parse=lambda: NS(choices=[NS(message=NS(content=word))]))
+    return NS(chat=NS(completions=NS(with_raw_response=NS(create=create))))
 
 
 def test_judge_verdicts():
@@ -138,7 +145,7 @@ def _stage_graded(tmp_path, ats=1.0):
     ans, gr, pr = tmp_path / "a.jsonl", tmp_path / "g.jsonl", tmp_path / "p.jsonl"
     pr.write_text('{"id": "a"}\n{"id": "b"}\n')
     ans.write_text("".join(json.dumps({"id": i, "error": None, "ts": 1.0}) + "\n" for i in "ab"))
-    gr.write_text(json.dumps({"id": "a", "pass": True, "ats": ats, "rts": 1.0}) + "\n")
+    gr.write_text(json.dumps({"id": "a", "pass": True, "ats": ats, "rts": 1.0, "judge": "none"}) + "\n")
     return pr, ans, gr
 
 
@@ -148,8 +155,28 @@ def test_require_fresh_refuses_missing_or_stale(tmp_path):
     with pytest.raises(SystemExit) as e:  # "b" has no graded row
         g.require_fresh(str(pr), {"small": (str(ans), str(ans), str(gr))})
     assert "small" in str(e.value) and "1" in str(e.value)
-    gr.write_text("".join(json.dumps({"id": i, "pass": True, "ats": 0.5, "rts": 1.0}) + "\n" for i in "ab"))
+    gr.write_text("".join(json.dumps({"id": i, "pass": True, "ats": 0.5, "rts": 1.0, "judge": "none"}) + "\n" for i in "ab"))
     with pytest.raises(SystemExit):  # stale
         g.require_fresh(str(pr), {"small": (str(ans), str(ans), str(gr))})
-    gr.write_text("".join(json.dumps({"id": i, "pass": True, "ats": 1.0, "rts": 1.0}) + "\n" for i in "ab"))
+    gr.write_text("".join(json.dumps({"id": i, "pass": True, "ats": 1.0, "rts": 1.0, "judge": "none"}) + "\n" for i in "ab"))
     g.require_fresh(str(pr), {"small": (str(ans), str(ans), str(gr))})
+
+
+def test_judge_from_fallback_model_raises_and_fallbacks_disabled():
+    a = {"id": "p", "tier": "small", "content": "x"}
+    r = {"id": "p", "tier": "large", "content": "y"}
+    calls = []
+    assert g.judge_open(P, a, r, _judge("TIE", calls=calls)) is True
+    assert calls[0]["extra_body"] == {"disable_fallbacks": True}
+    with pytest.raises(g.WrongModel):
+        g.judge_open(P, a, r, _judge("TIE", served="openai/Qwen/Qwen3-8B"))
+
+
+def test_graded_rows_without_judge_field_are_stale(tmp_path):
+    ans, ref, gr = tmp_path / "a.jsonl", tmp_path / "r.jsonl", tmp_path / "g.jsonl"
+    ans.write_text(json.dumps({"id": "p", "ts": 1, "error": None}) + "\n")
+    ref.write_text(json.dumps({"id": "p", "ts": 2, "error": None}) + "\n")
+    gr.write_text(json.dumps({"id": "p", "pass": True, "ats": 1, "rts": 2}) + "\n")
+    assert g.fresh_ids(ans, ref, gr) == set()
+    gr.write_text(json.dumps({"id": "p", "pass": True, "ats": 1, "rts": 2, "judge": "none"}) + "\n")
+    assert g.fresh_ids(ans, ref, gr) == {"p"}

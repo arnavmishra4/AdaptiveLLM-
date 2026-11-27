@@ -26,7 +26,7 @@ def env(tmp_path, monkeypatch):
 
     def grade(prompts, answers, ref, out, **kw):
         calls.append(f"grade:{out}")
-        put(tmp_path / out, [{"id": json.loads(l)["id"], "tier": "x", "pass": True} for l in open(prompts)])
+        put(tmp_path / out, [{"id": json.loads(l)["id"], "tier": "x", "pass": True, "judge": "none"} for l in open(prompts)])
 
     def labels(g):
         calls.append("labels")
@@ -114,9 +114,9 @@ def test_complete_graded_stale_after_answer_rerun(tmp_path):
     prompts, ans, gr = tmp_path / "p.jsonl", tmp_path / "a.jsonl", tmp_path / "g.jsonl"
     prompts.write_text('{"id": "a"}\n')
     ans.write_text(json.dumps({"id": "a", "error": None, "max_tokens": 1024, "ts": 2.0}) + "\n")
-    gr.write_text(json.dumps({"id": "a", "pass": False, "ats": 1.0, "rts": 2.0}) + "\n")
+    gr.write_text(json.dumps({"id": "a", "pass": False, "ats": 1.0, "rts": 2.0, "judge": "none"}) + "\n")
     assert not pl._complete(str(prompts), str(gr), str(ans), str(ans))
-    gr.write_text(json.dumps({"id": "a", "pass": True, "ats": 2.0, "rts": 2.0}) + "\n")
+    gr.write_text(json.dumps({"id": "a", "pass": True, "ats": 2.0, "rts": 2.0, "judge": "none"}) + "\n")
     assert pl._complete(str(prompts), str(gr), str(ans), str(ans))
 
 
@@ -125,5 +125,5 @@ def test_complete_graded_stale_when_reference_rerun(tmp_path):
     prompts.write_text('{"id": "a"}\n')
     ans.write_text(json.dumps({"id": "a", "error": None, "ts": 2.0}) + "\n")
     ref.write_text(json.dumps({"id": "a", "error": None, "ts": 9.0}) + "\n")
-    gr.write_text(json.dumps({"id": "a", "pass": True, "ats": 2.0, "rts": 5.0}) + "\n")
+    gr.write_text(json.dumps({"id": "a", "pass": True, "ats": 2.0, "rts": 5.0, "judge": "none"}) + "\n")
     assert not pl._complete(str(prompts), str(gr), str(ans), str(ref))

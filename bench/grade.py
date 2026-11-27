@@ -8,6 +8,8 @@ from pathlib import Path
 
 import openai
 
+from bench.run_tier import EXPECTED_MODEL, WrongModel, check_served
+
 JUDGE_PROMPT = """You compare two answers to the same prompt.
 
 PROMPT:
@@ -60,8 +62,11 @@ def judge_open(prompt_row, answer_row, reference_row, client):
         return True
     msg = JUDGE_PROMPT.format(prompt=prompt_row["messages"][-1]["content"],
                               reference=reference_row["content"], candidate=answer_row["content"])
-    r = client.chat.completions.create(model="large", max_tokens=300, temperature=0,
-                                       messages=[{"role": "user", "content": msg}])
+    raw = client.chat.completions.with_raw_response.create(
+        model="large", max_tokens=300, temperature=0, messages=[{"role": "user", "content": msg}],
+        extra_body={"disable_fallbacks": True})
+    check_served("large", raw.headers)
+    r = raw.parse()
     v = re.findall(r"BETTER|TIE|WORSE", (r.choices[0].message.content or "").upper())
     if not v:
         raise ValueError("unparseable verdict")
@@ -87,7 +92,7 @@ def fresh_ids(answers_path, reference_path, graded_path):
     ats = {a["id"]: a.get("ts") for a in _read(answers_path)}
     ref = _ref(reference_path)
     return {r["id"] for r in _read(graded_path)
-            if r["id"] in ats and r.get("ats") == ats[r["id"]]
+            if "judge" in r and r["id"] in ats and r.get("ats") == ats[r["id"]]
             and r.get("rts") == (ref[r["id"]].get("ts") if r["id"] in ref else None)}
 
 
@@ -127,7 +132,7 @@ def grade_file(prompts_path, answers_path, reference_answers_path, out_path, cli
     last, window = None, deque()
     with out.open("a") as f:
         for a in _read(answers_path):
-            note = None
+            note, judge = None, "none"
             p = prompts.get(a["id"])
             if p is None or a.get("error") is not None or a["id"] in done:
                 continue
@@ -157,12 +162,13 @@ def grade_file(prompts_path, answers_path, reference_answers_path, out_path, cli
                 while True:
                     try:
                         ok = judge_open(p, a, ref[a["id"]], client)
+                        judge = EXPECTED_MODEL["large"]
                         break
-                    except openai.RateLimitError:
+                    except (openai.RateLimitError, WrongModel):
                         tries += 1
                         if tries >= 5:
                             f.flush()
-                            raise SystemExit(f"judge rate limit after 5 tries; rerun to resume ({out_path})")
+                            raise SystemExit(f"judge rate limit or wrong judge model after 5 tries; rerun to resume ({out_path})")
                         sleep(2 ** (tries - 1))
                     except ValueError:
                         ok = None
@@ -175,7 +181,7 @@ def grade_file(prompts_path, answers_path, reference_answers_path, out_path, cli
                         continue
                     note = "judge_unparseable"
                     ok = False
-            row = {"id": a["id"], "tier": a["tier"], "pass": ok, "ats": a.get("ts"),
+            row = {"id": a["id"], "tier": a["tier"], "pass": ok, "judge": judge, "ats": a.get("ts"),
                    "rts": ref[a["id"]].get("ts") if a["id"] in ref else None}
             if note:
                 row["note"] = note

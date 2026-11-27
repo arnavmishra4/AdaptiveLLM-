@@ -25,6 +25,23 @@ def is_done(row):
     return ct is not None and ct < OLD_CAP
 
 
+# What each tier must be served by. LiteLLM falls back silently (large -> medium under Groq's per-minute cap
+# put medium answers in the 2026-11-27 large test file), so every call disables fallbacks and checks the server.
+EXPECTED_MODEL = {"small": "Qwen2.5-1.5B", "medium": "Qwen3-8B", "medium-eagle": "Qwen3-8B", "large": "gpt-oss-120b"}
+
+
+class WrongModel(RuntimeError):
+    pass
+
+
+def check_served(tier, headers):
+    """Return the served model name, or raise WrongModel if another deployment answered."""
+    name, base = headers.get("x-litellm-model-name", ""), headers.get("x-litellm-model-api-base", "")
+    if EXPECTED_MODEL[tier] not in name or ("medium-eagle" in base) != (tier == "medium-eagle"):
+        raise WrongModel(f"{tier} served by {name or 'unknown'}")
+    return name
+
+
 def _client():
     return openai.OpenAI(base_url="http://localhost:4000", api_key=os.environ["LITELLM_MASTER_KEY"],
                          timeout=120, max_retries=0)
@@ -35,7 +52,8 @@ def _ask(client, tier, messages):
     ttft, parts, usage, finish = None, [], None, None
     stream = client.chat.completions.create(
         model=tier, messages=messages, max_tokens=MAX_TOKENS, temperature=0,
-        stream=True, stream_options={"include_usage": True})
+        stream=True, stream_options={"include_usage": True}, extra_body={"disable_fallbacks": True})
+    served = check_served(tier, stream.response.headers)
     for ch in stream:
         if ch.choices and ch.choices[0].delta.content:
             if ttft is None:
@@ -48,7 +66,7 @@ def _ask(client, tier, messages):
     return {"content": "".join(parts), "latency_s": time.perf_counter() - t0, "ttft_s": ttft,
             "prompt_tokens": usage.prompt_tokens if usage else None,
             "completion_tokens": usage.completion_tokens if usage else None,
-            "max_tokens": MAX_TOKENS, "finish_reason": finish}
+            "max_tokens": MAX_TOKENS, "finish_reason": finish, "served_model": served}
 
 
 def _snap(fetch, tier):

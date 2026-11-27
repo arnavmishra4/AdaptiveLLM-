@@ -13,9 +13,19 @@ def _rl():
     return openai.RateLimitError("429", response=httpx.Response(429, request=req), body=None)
 
 
+SERVED = {"small": "openai/Qwen/Qwen2.5-1.5B-Instruct", "medium": "openai/Qwen/Qwen3-8B",
+          "medium-eagle": "openai/Qwen/Qwen3-8B", "large": "groq/openai/gpt-oss-120b"}
+
+
+class Stream(list):
+    def __init__(self, chunks, name, base):
+        super().__init__(chunks)
+        self.response = NS(headers={"x-litellm-model-name": name, "x-litellm-model-api-base": base})
+
+
 class Fake:
-    def __init__(self, script=None):
-        self.calls, self.script = [], script or []
+    def __init__(self, script=None, served=None):
+        self.calls, self.script, self.served = [], script or [], served
         self.chat = NS(completions=NS(create=self.create))
 
     def create(self, **kw):
@@ -24,10 +34,11 @@ class Fake:
             act = self.script.pop(0)
             if isinstance(act, Exception):
                 raise act
-        return iter([
+        name, base = self.served or (SERVED[kw["model"]], f"https://u--adaptivellm-{kw['model']}.modal.run/v1")
+        return Stream([
             NS(choices=[NS(delta=NS(content="hi"), finish_reason="stop")], usage=None),
             NS(choices=[], usage=NS(prompt_tokens=5, completion_tokens=2)),
-        ])
+        ], name, base)
 
 
 def _prompts(tmp_path, n):
@@ -165,3 +176,24 @@ def test_resume_reruns_only_cut_legacy_rows(tmp_path):
     c2 = Fake()
     _run(tmp_path, n=4, client=c2)  # now everything is done
     assert c2.calls == [] and len(_rows(out)) == 4
+
+
+def test_served_model_recorded_and_fallbacks_disabled(tmp_path):
+    c = Fake()
+    out = _run(tmp_path, n=1, client=c)
+    assert c.calls[0]["extra_body"] == {"disable_fallbacks": True}
+    assert _rows(out)[0]["served_model"] == "openai/Qwen/Qwen2.5-1.5B-Instruct"
+
+
+def test_answer_from_a_fallback_model_is_an_error(tmp_path):
+    out = str(tmp_path / "out.jsonl")
+    rt.run_tier(_prompts(tmp_path, 1), "large", out, rpm=6000, tpm=10**9, warmup=False, sleep=lambda s: None,
+                client=Fake(served=("openai/Qwen/Qwen3-8B", "https://u--adaptivellm-medium.modal.run/v1")))
+    row = _rows(out)[0]
+    assert "served by" in row["error"] and not rt.is_done(row)
+
+
+def test_medium_served_by_eagle_endpoint_is_an_error():
+    with pytest.raises(rt.WrongModel):
+        rt.check_served("medium", {"x-litellm-model-name": "openai/Qwen/Qwen3-8B",
+                                   "x-litellm-model-api-base": "https://u--adaptivellm-medium-eagle.modal.run/v1"})
