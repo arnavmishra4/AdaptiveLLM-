@@ -32,3 +32,5 @@ All widgets below use Traces unless noted, and only fields that are emitted.
 | Cost by tier per day | Total cost (Observations view) | Needs the LiteLLM callbacks enabled. Group by `model`; day granularity. Cost lives on the generations, not on `chat` traces, so tier is the underlying model name (`Qwen/Qwen2.5-1.5B-Instruct`, `Qwen/Qwen3-8B`, `openai/gpt-oss-120b`) | Stacked bar |
 
 Cache hits never reach LiteLLM, so they appear only in the trace widgets (tier `cache`) and cost nothing.
+
+**Privacy:** traces send the full user prompt and the reply to Langfuse cloud. Do not enable tracing for data you may not share with a third party.

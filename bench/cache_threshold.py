@@ -1,4 +1,4 @@
-"""Pick the cache distance threshold on PAWS: largest t with false-hit rate <= 1%."""
+"""Pick the cache distance threshold on QQP (largest t with false-hit rate <= 1%); PAWS is reported as a stress set."""
 import json
 from pathlib import Path
 

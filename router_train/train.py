@@ -7,7 +7,9 @@ from pathlib import Path
 import joblib
 import numpy as np
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import cross_val_score
+from collections import Counter
+
+from sklearn.model_selection import StratifiedKFold, cross_val_score
 
 sys.path.insert(0, "router_app")
 from classifier import build_text, embed  # noqa: E402
@@ -19,6 +21,19 @@ def fit(texts, labels, out):
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(clf, out)
     return X
+
+
+def cv_baselines(sources, y, folds=5):
+    """CV accuracy of two no-model baselines: the most common label, and the most common label per source."""
+    maj = cat = 0
+    for tr, te in StratifiedKFold(folds).split(sources, y):
+        top = Counter(y[i] for i in tr).most_common(1)[0][0]
+        by_src = {}
+        for i in tr:
+            by_src.setdefault(sources[i], Counter())[y[i]] += 1
+        maj += sum(y[i] == top for i in te)
+        cat += sum(y[i] == (by_src[sources[i]].most_common(1)[0][0] if sources[i] in by_src else top) for i in te)
+    return {"majority": maj / len(y), "category_majority": cat / len(y)}
 
 
 def main():
@@ -35,7 +50,8 @@ def main():
     texts, y = [build_text(r["messages"]) for r in rows], [labels[r["id"]] for r in rows]
     X = fit(texts, y, a.out)
     scores = cross_val_score(LogisticRegression(max_iter=2000), X, y, cv=5)
-    res = {"cv_accuracy_mean": float(np.mean(scores)), "cv_accuracy_folds": scores.tolist(), "n": len(y)}
+    res = {"cv_accuracy_mean": float(np.mean(scores)), "cv_accuracy_folds": scores.tolist(), "n": len(y),
+           "baselines": cv_baselines([r["source"] for r in rows], y)}
     Path("results").mkdir(exist_ok=True)
     Path("results/router_cv.json").write_text(json.dumps(res, indent=1))
     print(res)
