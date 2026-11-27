@@ -6,7 +6,7 @@ import pytest
 
 from bench import replay
 
-PRICES = {"modal_gpu_per_hour": {"L4": 3600.0}, "large_list_price": {"input_per_mtok": 1.0, "output_per_mtok": 1.0}}
+PRICES = {"modal_gpu_per_hour": {"L4": 3600.0, "A10G": 7200.0}, "large_list_price": {"input_per_mtok": 1.0, "output_per_mtok": 1.0}}
 TIERS = ["small", "medium", "medium-eagle", "large"]
 
 
@@ -86,7 +86,7 @@ def test_summary_columns(tmp_path):
     rows = list(csv.DictReader(out.open()))
     assert list(rows[0]) == ["strategy", "concurrency", "accuracy", "accuracy_lo", "accuracy_hi", "cost_per_1k",
                              "cost_lo", "cost_hi", "p50_s", "p95_s", "latency_kind", "cache_hit_rate",
-                             "cache_false_hit_rate"]
+                             "cache_false_hit_rate", "cost_per_1k_a10g"]
     assert len(rows) == 4
 
 
@@ -212,3 +212,10 @@ def test_router_small_large_sends_medium_picks_to_large():
     assert set(r["routing_share"]) == {"small", "large"}
     assert r["routing_share"]["large"] == pytest.approx(0.6)  # ids 1,2,4,5,7,8 (cache off)
     assert replay._tiers_used("router_small_large") == {"small", "large"}
+
+
+def test_a10g_cost_column_prices_self_hosted_at_a10g():
+    d = _data()
+    d["prices"] = {**PRICES, "modal_gpu_per_hour": {"L4": 3600.0, "A10G": 7200.0}}
+    l4, a10g = replay.replay("always_small", d, 1), replay.replay("always_small", d, 1, gpu="A10G")
+    assert a10g["cost_per_1k"] == pytest.approx(2 * l4["cost_per_1k"])

@@ -15,7 +15,7 @@ STRATEGIES = ["always_small", "always_medium", "always_large", "random", "prompt
               "router", "router_cache", "router_cache_eagle", "router_cache_v1default", "router_small_large"]
 LATENCY_KIND = "computed"  # saved per-request latencies plus measured overheads, not a live run
 COLUMNS = ["strategy", "concurrency", "accuracy", "accuracy_lo", "accuracy_hi", "cost_per_1k", "cost_lo",
-           "cost_hi", "p50_s", "p95_s", "latency_kind", "cache_hit_rate", "cache_false_hit_rate"]
+           "cost_hi", "p50_s", "p95_s", "latency_kind", "cache_hit_rate", "cache_false_hit_rate", "cost_per_1k_a10g"]
 
 
 def wilson(k, n, z=1.96):
@@ -55,7 +55,7 @@ def _choose(strategy, data, rng):
     return tiers
 
 
-def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_overhead_s=None):
+def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_overhead_s=None, gpu="L4"):
     prompts, answers, passes = data["prompts"], data["answers"], data["passes"]
     rng = random.Random(seed)
     tiers = _choose(strategy, data, rng)
@@ -95,7 +95,7 @@ def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_ov
             continue
         failed = row.get("error") is not None
         ok.append(False if failed else bool(passes[t].get(p["id"], False)))
-        costs.append(request_cost(row, t, concurrency, data["prices"]))
+        costs.append(request_cost(row, t, concurrency, data["prices"], gpu))
         lats.append((row.get("latency_s") or 0.0) + extra)
     n = len(prompts)
     lo, hi = wilson(sum(ok), n)
@@ -119,11 +119,15 @@ def write_summary(data, out_path, concurrencies=(1, 8), strategies=STRATEGIES, c
             for c in concurrencies:
                 r = replay(s, data, c, cache_overhead_s=cache_overhead_s, routing_overhead_s=routing_overhead_s)
                 shares[s] = r["routing_share"]  # same at every concurrency
+                # which GPU Modal gave each request was not recorded (L4 or A10G allowed): report both prices
+                a10g = replay(s, data, c, cache_overhead_s=cache_overhead_s, routing_overhead_s=routing_overhead_s,
+                              gpu="A10G")["cost_per_1k"]
                 w.writerow({"strategy": s, "concurrency": c, "accuracy": r["accuracy"],
                             "accuracy_lo": r["accuracy_ci"][0], "accuracy_hi": r["accuracy_ci"][1],
                             "cost_per_1k": r["cost_per_1k"], "cost_lo": r["cost_ci"][0], "cost_hi": r["cost_ci"][1],
                             "p50_s": r["p50_s"], "p95_s": r["p95_s"], "latency_kind": LATENCY_KIND,
-                            "cache_hit_rate": r["cache_hit_rate"], "cache_false_hit_rate": r["cache_false_hit_rate"]})
+                            "cache_hit_rate": r["cache_hit_rate"], "cache_false_hit_rate": r["cache_false_hit_rate"],
+                            "cost_per_1k_a10g": a10g})
     (Path(out_path).parent / "routing_share.json").write_text(json.dumps(shares, indent=2))
 
 
