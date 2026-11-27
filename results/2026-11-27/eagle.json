@@ -5,6 +5,8 @@
   "tok_s_without": 29.860905850207132,
   "error": null,
   "speedup": 1.8921872605141665,
+  "accuracy_with": 0.63,
+  "accuracy_without": 0.63,
   "p50_latency_s_with": 5.256405458494555,
   "p50_latency_s_without": 9.50220870791236,
   "p50_ttft_s_with": 0.6227575624943711,

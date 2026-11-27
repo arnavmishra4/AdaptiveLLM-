@@ -14,32 +14,36 @@
     "large": 0.335
   },
   "prompted_v1": {
-    "small": 0.85,
-    "large": 0.15
+    "small": 0.84,
+    "large": 0.16
   },
   "prompted_3tier": {
-    "small": 0.99,
-    "medium": 0.01
+    "small": 0.995,
+    "medium": 0.005
   },
   "router": {
-    "small": 0.615,
-    "medium": 0.385
+    "small": 0.51,
+    "large": 0.37,
+    "medium": 0.12
   },
   "router_cache": {
-    "small": 0.615,
-    "medium": 0.385
+    "small": 0.51,
+    "large": 0.37,
+    "medium": 0.12
   },
   "router_cache_eagle": {
-    "small": 0.615,
-    "medium-eagle": 0.385
+    "small": 0.51,
+    "large": 0.37,
+    "medium-eagle": 0.12
   },
   "router_cache_v1default": {
-    "small": 0.495,
-    "medium": 0.31,
-    "cache": 0.195
+    "small": 0.4,
+    "large": 0.31,
+    "medium": 0.09,
+    "cache": 0.2
   },
   "router_small_large": {
-    "small": 0.615,
-    "large": 0.385
+    "small": 0.51,
+    "large": 0.49
   }
 }
