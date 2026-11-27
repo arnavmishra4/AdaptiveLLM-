@@ -27,7 +27,7 @@ def _data(small_pass=(1,) * 10, repeat_ok=True):
             passes[t][pid] = ok
     vec = {f"q{i}": np.eye(10)[i] for i in range(10)}
     vec["q8"] = vec["q0"]  # identical to its original
-    vec["q9"] = np.eye(10)[5]  # far from its original (p1)
+    vec["q9"] = (np.eye(10)[1] + np.eye(10)[5]) / np.sqrt(2)  # ~0.29 from its original (p1) and from p5
 
     def embed(texts):
         return np.array([vec[t.strip()] for t in texts])
@@ -60,13 +60,22 @@ def test_cache_hits_only_repeats():
     assert r["routing_share"]["cache"] == pytest.approx(0.1)
 
 
-def test_false_hit_counted():
-    # p0 routed to small (id % 3 == 0) and small fails it, so the cached copy fails p8's grading
+def test_hit_on_true_paraphrase_with_wrong_original_is_not_a_false_hit():
+    # p0 routed to small (id % 3 == 0) and small fails it; p8 paraphrases p0, so the hit is right but the answer wrong
     d = _data(small_pass=(0,) + (1,) * 9)
     r = replay.replay("router_cache", d, 1)
     assert r["cache_hit_rate"] == pytest.approx(0.1)
-    assert r["cache_false_hit_rate"] == 1.0
+    assert r["cache_false_hit_rate"] == 0.0
     assert r["accuracy"] == pytest.approx(0.8)  # p0 and the cached p8 both fail
+
+
+def test_hit_on_a_different_question_is_a_false_hit():
+    d = _data()
+    orig = d["embed"]
+    d["embed"] = lambda texts: np.array([orig(["q2"])[0] if t.strip() == "q3" else orig([t])[0] for t in texts])
+    r = replay.replay("router_cache", d, 1)  # p3 is not a repeat, but sits on top of p2
+    assert r["cache_hit_rate"] == pytest.approx(0.2)
+    assert r["cache_false_hit_rate"] == pytest.approx(0.5)
 
 
 def test_wilson_ci():
@@ -186,7 +195,7 @@ def test_missing_rows_counted():
 
 def test_v1default_strategy_uses_fixed_threshold():
     d = _data()
-    d["cache_threshold_v1default"] = 1.5  # loose enough that p9 also hits
+    d["cache_threshold_v1default"] = 0.35  # loose enough that p9 (0.29 away) also hits
     assert replay.replay("router_cache", d, 1)["cache_hit_rate"] == pytest.approx(0.1)
     assert replay.replay("router_cache_v1default", d, 1)["cache_hit_rate"] == pytest.approx(0.2)
     assert "router_cache_v1default" in replay.STRATEGIES and "router_cache_5pct" not in replay.STRATEGIES

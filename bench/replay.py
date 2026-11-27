@@ -67,18 +67,26 @@ def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_ov
         from router_app.classifier import build_text
         vecs = np.asarray(data["embed"]([build_text(p["messages"]) for p in prompts]), dtype=float)
         vecs = vecs / np.linalg.norm(vecs, axis=1, keepdims=True)
-        index = {p["id"]: i for i, p in enumerate(prompts)}
     ok, costs, lats, share = [], [], [], {}
     hits = false_hits = 0
     extra = (routing_overhead_s or {}).get(strategy, 0.0) + (cache_overhead_s if use_cache else 0.0)
     for i, (p, t) in enumerate(zip(prompts, tiers)):
-        orig = p.get("repeat_of")
-        orig_row = served[orig][1] if orig in served else None
-        if use_cache and orig_row is not None and orig_row.get("error") is None and index[orig] < i and \
-                1 - float(vecs[i] @ vecs[index[orig]]) < threshold:
-            passed = grade_exact(p, orig_row) if p["source"] in ("gsm8k", "mmlu") else passes[served[orig][0]][orig]
+        # a real cache searches every earlier answer it saved, not just the designated original
+        cands = [j for j in range(i) if prompts[j]["id"] in served and served[prompts[j]["id"]][1] is not None
+                 and served[prompts[j]["id"]][1].get("error") is None] if use_cache else []
+        if cands:
+            dist = 1 - vecs[cands] @ vecs[i]
+            j = cands[int(np.argmin(dist))]
+        if cands and float(dist.min()) < threshold:
+            mid = prompts[j]["id"]
+            m_tier, m_row = served[mid]
+            false = p.get("repeat_of") != mid  # served an answer to a different question
+            if p["source"] in ("gsm8k", "mmlu"):
+                passed = grade_exact(p, m_row)
+            else:
+                passed = False if false else bool(passes[m_tier].get(mid, False))
             hits += 1
-            false_hits += not passed
+            false_hits += false
             ok.append(passed)
             costs.append(0.0)
             lats.append(extra)  # a hit costs only the routing and cache lookup time
