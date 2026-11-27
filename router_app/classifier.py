@@ -37,7 +37,10 @@ class TierRouter:
         self.threshold = threshold
 
     def route(self, messages: list[dict]) -> str:
-        p = dict(zip(self.clf.classes_, self.clf.predict_proba(embed([build_text(messages)]))[0]))
+        return self.pick(dict(zip(self.clf.classes_, self.clf.predict_proba(embed([build_text(messages)]))[0])))
+
+    def pick(self, p: dict) -> str:
+        """Tier from class probabilities: escalate past small, then pick large over medium, both at the threshold."""
         p_up = p.get("medium", 0.0) + p.get("large", 0.0)
         if p_up == 0 or p_up < self.threshold:
             return "small"

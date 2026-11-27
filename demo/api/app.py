@@ -1,5 +1,6 @@
 """Live demo API: /route picks a tier, /live streams the picked tier and the large model side by side."""
 import asyncio
+import contextlib
 import contextvars
 import json
 import os
@@ -43,19 +44,20 @@ _router = None
 
 
 def classify(prompt: str):
+    """Blocking (CPU embed): call through asyncio.to_thread."""
     global _router
     if _router is None:
         _router = TierRouter(ROOT / "router_app" / "artifacts" / "router.joblib")
-    msgs = [{"role": "user", "content": prompt}]
-    probs = _router.clf.predict_proba(embed([build_text(msgs)]))[0]
-    pick = _router.route(msgs)
-    return ("medium-eagle" if pick == "medium" else pick), {str(c): float(p) for c, p in zip(_router.clf.classes_, probs)}
+    raw = _router.clf.predict_proba(embed([build_text([{"role": "user", "content": prompt}])]))[0]
+    probs = {str(c): float(p) for c, p in zip(_router.clf.classes_, raw)}
+    pick = _router.pick(probs)  # same rule as TierRouter.route, without a second embed
+    return ("medium-eagle" if pick == "medium" else pick), probs
 
 
 @app.post("/route")
-def route(req: Req):
+async def route(req: Req):
     t = time.perf_counter()
-    pick, probs = classify(req.prompt)
+    pick, probs = await asyncio.to_thread(classify, req.prompt)
     return {"pick": pick, "probs": probs, "route_ms": round((time.perf_counter() - t) * 1000, 1)}
 
 
@@ -120,11 +122,14 @@ async def complete_stream(tier, prompt):
         model=model, messages=[{"role": "user", "content": prompt}], max_tokens=MAX_TOKENS, stream=True,
         stream_options={"include_usage": True}, extra_body=extra,
     )
-    async for chunk in stream:
-        if chunk.usage:
-            _usage.get().update(prompt_tokens=chunk.usage.prompt_tokens, completion_tokens=chunk.usage.completion_tokens)
-        if chunk.choices and chunk.choices[0].delta.content:
-            yield chunk.choices[0].delta.content
+    try:
+        async for chunk in stream:
+            if chunk.usage:
+                _usage.get().update(prompt_tokens=chunk.usage.prompt_tokens, completion_tokens=chunk.usage.completion_tokens)
+            if chunk.choices and chunk.choices[0].delta.content:
+                yield chunk.choices[0].delta.content
+    finally:
+        await stream.close()  # closing this generator alone would leave the HTTP response (and the model) running
 
 
 def _error_message(exc):
@@ -175,20 +180,35 @@ async def lane(name, tier, prompt, out: asyncio.Queue):
     except Exception as exc:  # noqa: BLE001
         await out.put({"lane": name, "type": "error", "message": _error_message(exc)})
     finally:
+        # stop the upstream model: settle the pending read, then close the stream (aclose fails while a read is running)
+        pending.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await pending
+        with contextlib.suppress(Exception):
+            await it.aclose()
         await out.put(None)
 
 
-@app.post("/live")
-async def live(req: Req, request: Request):
+def _over_cap(ip):
     _roll()
-    ip = client_ip(request)
     if _caps["ip"].get(ip, 0) >= IP_CAP:
         return JSONResponse({"message": f"Limit of {IP_CAP} live runs per day reached, come back tomorrow."}, status_code=429)
     if _caps["total"] >= GLOBAL_CAP:
         return JSONResponse({"message": "Today's live demo budget is used up, come back tomorrow."}, status_code=429)
+    return None
+
+
+@app.post("/live")
+async def live(req: Req, request: Request):
+    ip = client_ip(request)
+    if over := _over_cap(ip):
+        return over
+    pick, _ = await asyncio.to_thread(classify, req.prompt)
+    # count the run only once classify worked; re-check because other requests ran during the await
+    if over := _over_cap(ip):
+        return over
     _caps["total"] += 1
     _caps["ip"][ip] = _caps["ip"].get(ip, 0) + 1
-    pick, _ = classify(req.prompt)
 
     async def events():
         q = asyncio.Queue()

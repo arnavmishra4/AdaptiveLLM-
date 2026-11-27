@@ -131,3 +131,100 @@ def test_medium_pick_streams_eagle(client, monkeypatch):
     d = lane(evs, "pick")[-1]
     row = {"latency_s": d["latency_s"], "error": None}
     assert d["cost"] == pytest.approx(request_cost(row, "medium-eagle", 1, demo.PRICES), rel=0.05, abs=1e-6)
+
+
+class _Upstream:
+    """Async iterator that never yields on its own and records aclose()."""
+
+    def __init__(self, tokens=0):
+        self.closed, self.tokens = False, tokens
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self.tokens:
+            self.tokens -= 1
+            await asyncio.sleep(0.01)
+            return "t"
+        await asyncio.sleep(60)
+
+    async def aclose(self):
+        self.closed = True
+
+
+def _run_lane(monkeypatch, up, cancel_after=None):
+    monkeypatch.setattr(demo, "complete_stream", lambda tier, prompt: up)
+
+    async def go():
+        q = asyncio.Queue()
+        t = asyncio.create_task(demo.lane("pick", "small", "hi", q))
+        if cancel_after is not None:
+            await asyncio.sleep(cancel_after)
+            t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+
+    asyncio.run(go())
+
+
+def test_lane_timeout_closes_upstream(monkeypatch):
+    monkeypatch.setattr(demo, "COLD_START_S", 0.1)
+    monkeypatch.setattr(demo, "WAIT_S", 0.05)
+    up = _Upstream()
+    _run_lane(monkeypatch, up)
+    assert up.closed
+
+
+def test_lane_cancel_closes_upstream(monkeypatch):
+    up = _Upstream(tokens=3)
+    _run_lane(monkeypatch, up, cancel_after=0.1)
+    assert up.closed
+
+
+def test_classify_runs_off_the_event_loop(client, monkeypatch):
+    seen = []
+
+    def spy(p):
+        try:
+            asyncio.get_running_loop()
+            seen.append("loop")
+        except RuntimeError:
+            seen.append("thread")
+        return "small", {"small": 1.0}
+
+    monkeypatch.setattr(demo, "classify", spy)
+    client.post("/route", json={"prompt": "hi"})
+    client.post("/live", json={"prompt": "hi"})
+    assert seen == ["thread", "thread"]
+
+
+def test_classify_embeds_once(monkeypatch):
+    import numpy as np
+    import classifier
+
+    calls = []
+
+    def fake_embed(texts):
+        calls.append(texts)
+        return np.zeros((1, 3))
+
+    clf = type("C", (), {"classes_": np.array(["large", "medium", "small"]),
+                         "predict_proba": lambda self, X: np.array([[0.1, 0.7, 0.2]])})()
+    r = object.__new__(classifier.TierRouter)
+    r.clf, r.threshold = clf, 0.5
+    monkeypatch.setattr(demo, "_router", r)
+    monkeypatch.setattr(demo, "embed", fake_embed)
+    monkeypatch.setattr(classifier, "embed", fake_embed)
+    pick, probs = demo.classify("hi")
+    assert pick == "medium-eagle" and probs == {"large": 0.1, "medium": 0.7, "small": 0.2}
+    assert len(calls) == 1
+
+
+def test_classify_failure_does_not_use_a_run(client, monkeypatch):
+    def boom(p):
+        raise RuntimeError("model load failed")
+
+    monkeypatch.setattr(demo, "classify", boom)
+    c = TestClient(demo.app, raise_server_exceptions=False)
+    assert c.post("/live", json={"prompt": "hi"}, headers={"X-Forwarded-For": "7.7.7.7"}).status_code == 500
+    assert demo._caps["total"] == 0 and demo._caps["ip"].get("7.7.7.7", 0) == 0

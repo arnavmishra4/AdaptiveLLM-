@@ -43,8 +43,10 @@ def decode_rate(completion_tokens, latency_s, ttft_s):
 
 
 def modal_headers():
-    """Modal proxy auth headers from env, empty when not set."""
+    """Modal proxy auth headers from env, empty when neither is set."""
     k, sec = os.environ.get("MODAL_KEY"), os.environ.get("MODAL_SECRET")
+    if bool(k) != bool(sec):
+        raise ValueError("set both MODAL_KEY and MODAL_SECRET, or neither")
     return {"Modal-Key": k, "Modal-Secret": sec} if k and sec else {}
 
 

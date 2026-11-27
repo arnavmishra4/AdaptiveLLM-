@@ -46,6 +46,19 @@ def test_bench_tools_send_modal_headers(monkeypatch):
     for h in seen:
         assert h["Modal-Key"] == "mk" and h["Modal-Secret"] == "ms" and h["Authorization"] == "Bearer k"
     monkeypatch.delenv("MODAL_KEY")
+    monkeypatch.delenv("MODAL_SECRET")
     seen.clear()
     live.cold_start_s("http://x", "k")
     assert seen == [{"Authorization": "Bearer k"}]
+
+
+def test_modal_headers_half_set_is_an_error(monkeypatch):
+    import pytest
+    from bench.metrics_parse import modal_headers
+
+    monkeypatch.setenv("MODAL_KEY", "mk")
+    monkeypatch.delenv("MODAL_SECRET", raising=False)
+    with pytest.raises(ValueError):
+        modal_headers()
+    monkeypatch.delenv("MODAL_KEY")
+    assert modal_headers() == {}
