@@ -130,73 +130,9 @@ A trained router (embeddings truncated to 96 tokens) picks `small`, `medium` or 
 
 ## Results
 
-Source: results/2026-11-27/
+Source: results/PENDING/
 
-Held-out test set of 200 prompts (GSM8K, MMLU, open-ended and code, with paraphrased repeats). Accuracy and cost carry confidence intervals (see Method and limits); differences inside them are not claims. Latency here is "computed" from saved per-request latencies plus measured overheads.
-
-### Headline
-
-- **Routing does not save money against a cheap hosted large model.** At list price, `always_large` (Groq `gpt-oss-120b`) is both the cheapest and the most accurate strategy: **$0.20 per 1k requests at accuracy 0.885**. Self-hosting the medium model on a rented GPU costs $2.37 per 1k with one request in flight and $0.30 with eight, at accuracy 0.87.
-- **EAGLE-3 nearly doubles decode speed at no quality cost:** 29.9 → 56.5 tokens/s (1.89×), median latency 9.5 s → 5.26 s, same accuracy (0.87).
-- **The v1 cache threshold was unsafe:** at 0.15 it returned a wrong cached answer for 29.4% of non-paraphrase pairs on QQP and 53.7% on PAWS. The tuned threshold leaves the cache effectively off.
-
-### Cost and quality by strategy
-
-| Strategy | Accuracy (interval) | Cost / 1k, c=1 | Cost / 1k, c=8 | p50 / p95 latency (s, computed) |
-|---|---|---|---|---|
-| always_small | 0.665 (0.597–0.727) | $0.57 | $0.07 | 2.5 / 4.2 |
-| always_medium | 0.87 (0.816–0.910) | $2.37 | $0.30 | 9.5 / 23.2 |
-| always_large | **0.885** (0.833–0.922) | **$0.20** | **$0.20** | 14.5 / 51.4 |
-| random | 0.785 (0.723–0.836) | $1.07 | $0.19 | 8.7 / 28.0 |
-| prompted_v1 (old router) | 0.695 (0.628–0.755) | $0.51 | $0.09 | 3.1 / 18.1 |
-| prompted_3tier | 0.67 (0.602–0.731) | $0.59 | $0.07 | 2.7 / 4.4 |
-| router (trained) | 0.75 (0.686–0.805) | $1.34 | $0.17 | 3.3 / 17.2 |
-| router_cache | 0.75 (0.686–0.805) | $1.34 | $0.17 | 3.6 / 17.5 |
-| router_cache_eagle | 0.75 (0.686–0.805) | $0.90 | $0.11 | 3.5 / 11.2 |
-| router_cache_v1default | 0.73 (0.665–0.787) | $1.07 | $0.13 | 3.1 / 17.1 |
-| router_small_large (post-hoc fix row) | 0.76 (0.696–0.814) | $0.45 | $0.13 | 3.3 / 42.9 |
-
-- `router` and `router_cache` have the same accuracy and cost because the tuned cache threshold is 0.0, so the cache never hits; `router_cache` only adds the lookup time.
-- The trained router sends 61.5% of test prompts to `small` and 38.5% to `medium`, and none to `large`.
-- `router_small_large` sends the router's `medium` picks to Groq instead of a self-hosted GPU. It was added after seeing the results, as the spec's fix-it-honestly row, and is not a headline. At eight in flight it costs less than `always_large` but is clearly less accurate.
-- The prompted baselines are small chat models choosing a tier; their picks are not exactly repeatable between runs (re-running moved `prompted_v1` from 0.72 to 0.695).
-
-![Cost vs quality](results/2026-11-27/cost_vs_quality.png)
-
-### EAGLE-3
-
-Qwen3-8B with `RedHatAI/Qwen3-8B-speculator.eagle3` on vLLM, same GPU type with and without:
-
-| | Without | With EAGLE-3 |
-|---|---|---|
-| Decode speed (tokens/s, median) | 29.9 | **56.5** (1.89×) |
-| Median latency (s) | 9.5 | **5.26** |
-| Median time to first token (s) | 0.62 | 0.62 |
-| Draft acceptance rate | – | 0.31 |
-
-It needs a higher GPU memory setting than the plain server; see Method and limits.
-
-### Semantic cache
-
-| Threshold (cosine distance) | QQP hit rate | QQP false-hit rate | PAWS false-hit rate |
-|---|---|---|---|
-| 0.15 (v1 default) | 70.1% | 29.4% | 53.7% |
-| 0.0 (tuned, see Method and limits) | 0.1% | 0.0% | 12.8% |
-
-On the test set the v1 threshold served 19.5% of requests from cache, and 33.3% of those hits were wrong.
-
-![Cache curve](results/2026-11-27/cache_curve.png)
-
-### Router accuracy and latency
-
-- Five-fold cross-validated accuracy on the 300 training labels: 0.527. The labels (smallest tier that passed) are noisy at this size; growing the labeled set is the next step.
-- Router overhead: 14.0 ms per request on CPU (mean, test prompts).
-
-### Live latency
-
-LIVE_PENDING
-
-Every number in this section is checked against the files named above by `tests/test_readme_numbers.py`.
+Being re-run: the first test run of the large tier was partly served by a silent fallback to the medium model (see `results/provenance_audit.json`). Numbers return here once the large tier, grading and replay are re-run.
 
 ## Method and limits
 
