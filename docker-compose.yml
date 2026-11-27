@@ -50,6 +50,7 @@ services:
       - redis
     volumes:
       - ${HF_CACHE_PATH}:/root/.cache/huggingface
+      - ./results/cache_threshold.json:/app/results/cache_threshold.json:ro
     environment:
       - HF_TOKEN=${HF_TOKEN}
       - HF_HUB_DOWNLOAD_TIMEOUT=60

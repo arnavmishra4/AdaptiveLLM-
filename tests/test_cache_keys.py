@@ -38,3 +38,15 @@ def test_knn_query_filters():
 def test_knn_query_escapes_tag_chars():
     q = build_knn_query("user-1:x", "abc", 1)
     assert r"@ns:{user\-1\:x}" in q
+
+
+def test_cache_threshold_comes_from_tuned_file_not_unsafe_default(tmp_path):
+    import json
+    import pytest
+    from keys import cache_threshold
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps({"threshold": 0.0}))
+    assert cache_threshold({}, f) == 0.0
+    assert cache_threshold({"CACHE_THRESHOLD": "0.05"}, f) == 0.05
+    with pytest.raises(FileNotFoundError):
+        cache_threshold({}, tmp_path / "missing.json")

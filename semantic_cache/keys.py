@@ -39,3 +39,12 @@ def _escape_tag(value: str) -> str:
 
 def build_knn_query(ns: str, ctx: str, top_k: int) -> str:
     return f"(@ns:{{{_escape_tag(ns)}}} @ctx:{{{_escape_tag(ctx)}}})=>[KNN {top_k} @embedding $vec AS score]"
+
+
+def cache_threshold(env, path="results/cache_threshold.json"):
+    """Cosine-distance threshold: CACHE_THRESHOLD if set, else the tuned value; no silent default (v1's 0.15 was unsafe)."""
+    if env.get("CACHE_THRESHOLD"):
+        return float(env["CACHE_THRESHOLD"])
+    import json
+    with open(path) as f:
+        return float(json.load(f)["threshold"])

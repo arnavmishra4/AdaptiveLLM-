@@ -1,6 +1,6 @@
 from redis.commands.search.query import Query
 from redis.commands.search.field import TextField, TagField, VectorField
-from keys import build_knn_query
+from keys import build_knn_query, cache_threshold
 from redis.commands.search.index_definition import IndexDefinition, IndexType
 from redis.commands.json.path import Path
 import os
@@ -78,7 +78,7 @@ def search_cache(query_embedding: list[float], ns: str, ctx: str, top_k: int = 1
 # --- Step 4: the actual "check cache" helper you call from app.py ---
 def get_cached_or_none(embedding: list[float], ns: str, ctx: str, threshold: float | None = None):
     if threshold is None:
-        threshold = float(os.environ.get("CACHE_THRESHOLD", "0.15"))
+        threshold = cache_threshold(os.environ)
     results = search_cache(embedding, ns, ctx, top_k=1)
 
     if not results:
