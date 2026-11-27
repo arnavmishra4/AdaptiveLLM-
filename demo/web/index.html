@@ -282,7 +282,7 @@ input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
       <div class="live">Replaying the test set</div>
       <span>Prompts routed</span><div class="flap" id="f-n"></div>
       <span>Answered right</span><div class="flap" id="f-ok"></div>
-      <span>Cost per 1,000, busy GPU</span><div class="flap" id="f-c8"></div>
+      <span id="busy-lbl">Cost per 1,000, est. at 8 concurrent</span><div class="flap" id="f-c8"></div>
       <span>Cost per 1,000, idle GPU</span><div class="flap" id="f-c"></div>
       <span>Always-large would cost</span><div class="flap" id="f-cl"></div>
     </div>
@@ -356,7 +356,7 @@ input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
   <section class="sec" id="groqsec">
     <div class="sec-head"><h2>The hosted option: gpt-oss-120b on Groq</h2></div>
     <div class="sec-body">
-      <p class="intro">Every strategy was measured against sending everything to a hosted 120B model. At low traffic it was the fastest, the most accurate and the cheapest. It has trade-offs: it runs on Groq's own LPU chips, the free tier caps tokens per day (my benchmark hit that cap), and every prompt leaves your servers. Here are the four models writing a typical answer at their measured median speed, in real time.</p>
+      <p class="intro">Every strategy was measured against sending everything to a hosted 120B model. At low traffic it was the fastest, the most accurate and the cheapest. It has trade-offs: it runs on Groq's own LPU chips, the free tier caps tokens per day (my benchmark hit that cap), and every prompt leaves your servers. Below is a simulated replay of the four models writing a typical answer at their measured median speeds, in real time.</p>
       <div class="stats">
         <div><b>642</b><span>tokens a second</span></div>
         <div><b>0.47</b><span>seconds to first token</span></div>
@@ -364,7 +364,7 @@ input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
         <div><b>21×</b><span>the writing speed of my 8B on one L4</span></div>
       </div>
       <div class="speed" id="speed"></div>
-      <div class="race-foot"><button class="ghost" id="race2">Run the race</button><span>Median answer length and writing speed for each model across the 200 test prompts.</span></div>
+      <div class="race-foot"><button class="ghost" id="race2">Run the race</button><span>A simulated replay, not live output: median answer length, first-token time and writing speed for each model across the 200 test prompts.</span></div>
       <p class="fine">Groq serves the model on its own LPU chips. Ours run on a single rented L4 GPU, so this is the hosted option against a budget self-hosted one, not like for like.</p>
     </div>
   </section>
@@ -417,6 +417,9 @@ const $=id=>document.getElementById(id);
 const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const COL={small:css("--small"),"medium-eagle":css("--eagle"),medium:css("--medium"),large:css("--large")};
 const perK=v=>"$"+(v*1000).toFixed(2);
+// self-hosted cost if this many requests share the GPU: an estimate (cost/N), not a measurement
+const BUSY_CONCURRENCY=8, BUSY=`est. at ${BUSY_CONCURRENCY} concurrent`;
+document.getElementById("busy-lbl").textContent="Cost per 1,000, "+BUSY;
 const TIERS=[
   {k:"small",name:"Small",model:"Qwen2.5-1.5B on an L4",c:"var(--small)"},
   {k:"medium",name:"Medium",model:"Qwen3-8B on an L4",c:"var(--medium)"},
@@ -467,7 +470,7 @@ function arrive(t){
   done.n++; done.ok+=r.ok; done.c+=r.c; done.cl+=r.cl;
   if(done.n>STREAM.length){done={n:1,ok:+r.ok,c:r.c,cl:r.cl,c8:0}; for(const k in tally){tally[k]={n:0,ok:0};} tally[r.p]={n:1,ok:+r.ok};}
   flap($("f-n"),String(done.n).padStart(3,"0")); flap($("f-ok"),Math.round(done.ok/done.n*100)+"%");
-  done.c8=(done.c8||0)+(r.p==="large"?r.c:r.c/8);
+  done.c8=(done.c8||0)+(r.p==="large"?r.c:r.c/BUSY_CONCURRENCY);
   flap($("f-c8"),perK(done.c8/done.n)); flap($("f-c"),perK(done.c/done.n)); flap($("f-cl"),perK(done.cl/done.n));
   if(r.ok&&!reduce){const[x,y]=pt(r.p,1); rings.push({x,y,l:1});}   // ink ring for a right answer, nothing for a wrong one
 }
@@ -479,7 +482,7 @@ function frame(now){
   // switch box
   cx.fillStyle=INK; cx.beginPath(); cx.roundRect(SW()-40,H*.5-18,80,36,4); cx.fill();
   cx.fillStyle=BG; cx.font="600 20px 'Barlow Condensed'"; cx.textAlign="center"; cx.fillText("Router",SW(),H*.5+7);
-  cx.fillStyle=DIM; cx.font="400 13px Barlow"; cx.fillText("14 ms on CPU",SW(),H*.5+38);
+  cx.fillStyle=DIM; cx.font="400 13px Barlow"; cx.fillText("14 ms on CPU (benchmark)",SW(),H*.5+38);
   // stations
   for(const k in ST){const y=H*ST[k].y, x=EN()+18, t=tally[k];
     cx.textAlign="left"; cx.fillStyle=COL[k]; cx.font=`600 ${narrow()?17:22}px 'Barlow Condensed'`; cx.fillText(ST[k].label,x,y+2);
@@ -520,7 +523,7 @@ function render(el,text,final,untrusted){
   const m=[]; let t=text.replace(/\\\[|\\\]/g,"$$$$").replace(/\\\(|\\\)/g,"$$"); t=t.replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/g,x=>{m.push(x);return "@@"+(m.length-1)+"@@";}); const h=marked.parse(t).replace(/@@(\d+)@@/g,(_,i)=>m[i]); el.innerHTML=untrusted?DOMPurify.sanitize(h,{FORBID_TAGS:["img","style"]}):h;  // no images: a steered answer could load any URL
   window.renderMathInElement&&renderMathInElement(el,{delimiters:[{left:"$$",right:"$$",display:true},{left:"$",right:"$",display:false}],throwOnError:false});
 }
-let pend, ctl, liveT=[];
+let pend, ctl, liveT=[], routeMs=null;  // routeMs: measured by the live /route call
 const tierName=k=>TIERS.find(t=>t.k===k).name;
 const esc=s=>String(s).replace(/[&<>"]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
 const toExamples=`<a href="#ex" onclick="document.querySelector('#ex button').focus()">Try one of the examples</a>, they replay recorded answers from all four models.`;
@@ -564,7 +567,9 @@ function route(){
 async function live(text){
   const api=window.DEMO_API.replace(/\/$/,""), c=ctl=new AbortController(), post=p=>fetch(api+p,{method:"POST",
     headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt:text}),signal:c.signal});
-  post("/route").then(r=>r.ok&&r.json()).then(j=>{if(j&&ctl===c) probs(j.probs);}).catch(()=>{});
+  routeMs=null;
+  post("/route").then(r=>r.ok&&r.json()).then(j=>{if(!j||ctl!==c) return; probs(j.probs);
+    routeMs=j.route_ms==null?null:Number(j.route_ms); $("lanes").querySelectorAll(".route-ms").forEach(e=>e.textContent=routeMs+" ms");}).catch(()=>{});
   let res;
   try{ res=await post("/live"); }catch(err){ if(ctl===c) note(`Couldn't reach the live API. ${toExamples}`); return; }
   if(!res.ok){
@@ -607,11 +612,11 @@ function liveLane(ix,isPick){
     tier(tier){k=tier; const t=TIERS.find(x=>x.k===tier); q(".lane-name").textContent=t.name; q(".lane-model").textContent=t.model; d.style.setProperty("--c",t.c);},
     token(s){ln.waiting=false; text+=s; render(out,text,false); out.scrollTop=out.scrollHeight;
       tr.style.left=`calc(${Math.min(.95,text.length/1200)} * (100% - 32px) + 10px)`;},  // ~300 tokens max, so ~1,200 characters
-    done(ev){ln.end(); render(out,text,true,true); flap(q(".clk"),ev.latency_s.toFixed(1)+"s");
+    done(raw){const ev=nums(raw); ln.end(); render(out,text,true,true); flap(q(".clk"),ev.latency_s.toFixed(1)+"s");
       flap(q(".cst"),ev.cost==null?"n/a":"$"+ev.cost.toFixed(5));
-      if(k!=="large"&&ev.cost!=null) q(".busy").textContent="busy GPU: $"+(ev.cost/8).toFixed(5);  // self-hosted: 8 requests share the GPU
+      if(k!=="large"&&ev.cost!=null) q(".busy").textContent=BUSY+": $"+(ev.cost/BUSY_CONCURRENCY).toFixed(5);
       tr.style.left=`calc(100% - 22px)`; q(".done").style.opacity=1; stamp("Not graded live");
-      q(".why").innerHTML=breakdown(k,ev); setTimeout(()=>q(".why").querySelectorAll(".tl i").forEach(i=>i.style.width=i.dataset.w+"%"),40);},
+      q(".why").innerHTML=breakdown(k,ev,routeMs); setTimeout(()=>q(".why").querySelectorAll(".tl i").forEach(i=>i.style.width=i.dataset.w+"%"),40);},
     fail(m){ln.end(); if(text) render(out,text,true,true); else out.textContent=""; stamp(m);},
     end(){ln.fin=true; ln.waiting=false; clearInterval(id);}};
   const gpu=()=>{if(ln.waiting&&!text) out.textContent=`GPU starting… ${Math.round(secs())} s`;};
@@ -639,7 +644,7 @@ function lanes(e,pickK){
     flap(q(".clk"),"0.0s"); flap(q(".cst"),"$0.00000");
     const finish=()=>{
       render(out,L.text,true); flap(q(".clk"),L.latency_s.toFixed(1)+"s"); flap(q(".cst"),"$"+L.cost.toFixed(5));
-      q(".busy").textContent=t.k==="large"?"same at any load":"busy GPU: $"+(L.cost/8).toFixed(5);
+      q(".busy").textContent=t.k==="large"?"same at any load":BUSY+": $"+(L.cost/BUSY_CONCURRENCY).toFixed(5);
       tr.style.left=`calc(100% - 22px)`; q(".done").style.opacity=1;
       const st=q(".verdict-stamp"); st.className="verdict-stamp "+(L.correct?"ok":"bad"); st.textContent=L.correct?"Correct":"✗ Wrong"; setTimeout(()=>st.classList.add("show"),30);
       q(".why").innerHTML=breakdown(t.k,L); setTimeout(()=>q(".why").querySelectorAll(".tl i").forEach(i=>i.style.width=i.dataset.w+"%"),40);
@@ -658,13 +663,19 @@ function lanes(e,pickK){
     timers.push(id);
   });
 }
-function breakdown(k,L){
-  const ttft=L.ttft_s??0, route=.014, write=Math.max(0,L.latency_s-ttft), tot=route+L.latency_s;
+// server fields may arrive as strings: coerce, keeping null as null (Number(null) is 0)
+const NUMS=["latency_s","ttft_s","tokens_in","tokens","cost"];
+const nums=o=>({...o,...Object.fromEntries(NUMS.map(f=>[f,o[f]==null?null:Number(o[f])]))});
+// live: routeMs is the real /route time (null until it arrives); recorded: undefined, so the benchmark's 14 ms
+function breakdown(k,raw,routeMs){
+  const L=nums(raw), live=routeMs!==undefined, route=live?(routeMs??0)/1000:.014;
+  const rlab=live?`<span class="route-ms">${routeMs==null?"–":routeMs+" ms"}</span>`:"14 ms (benchmark)";
+  const ttft=L.ttft_s??0, write=Math.max(0,L.latency_s-ttft), tot=route+L.latency_s;
   const seg=(w,c)=>`<i style="background:${c}" data-w="${w/tot*100}"></i>`;
   const n=v=>v??"–";
   const money=k==="large"?`${n(L.tokens_in)} tokens in × $0.15/M + ${n(L.tokens)} out × $0.60/M`:`${L.latency_s.toFixed(1)} s of an L4 GPU × $0.80/h`;
   return `<div class="tl">${seg(route,"var(--chalk)")}${seg(ttft,"color-mix(in srgb,var(--c) 45%,var(--deep))")}${seg(write,"var(--c)")}</div>
-  <dl><div><dt>Routing</dt><dd>14 ms</dd></div><div><dt>First word</dt><dd>${ttft.toFixed(2)} s</dd></div><div><dt>Writing</dt><dd>${write.toFixed(1)} s</dd></div>
+  <dl><div><dt>Routing</dt><dd>${rlab}</dd></div><div><dt>First word</dt><dd>${ttft.toFixed(2)} s</dd></div><div><dt>Writing</dt><dd>${write.toFixed(1)} s</dd></div>
   <div><dt>Tokens in / out</dt><dd>${n(L.tokens_in)} / ${n(L.tokens)}</dd></div><div><dt>Speed</dt><dd>${L.tokens==null?"–":Math.round(L.tokens/Math.max(write,.01))+" tok/s"}</dd></div><div><dt>1,000 like it</dt><dd>${L.cost==null?"–":perK(L.cost)}</dd></div></dl>
   <p class="how">${money}</p>`;
 }
@@ -674,9 +685,9 @@ function score(e,shown,pickK){
   const grp=(title,k,fmt)=>`<div><h3>${title}</h3>${shown.map(t=>`<div class="bar-row" style="--c:${t.c}"><span>${t.name}</span><div class="bar"><i data-w="${e.lanes[t.k][k]/mx(k)*100}"></i></div><span>${fmt(e.lanes[t.k][k])}</span></div>`).join("")}</div>`;
   const corr=`<div><h3>Got it right</h3>${shown.map(t=>`<div class="bar-row" style="--c:${t.c}"><span>${t.name}</span><div class="bar"><i data-w="${e.lanes[t.k].correct?100:4}"></i></div><span>${e.lanes[t.k].correct?"yes":"no"}</span></div>`).join("")}</div>`;
   const p=e.lanes[pickK], g=e.lanes.large, r=p.cost/g.cost;
-  const busy=p.cost/8, rb=busy/g.cost, both=p.correct&&g.correct;
+  const busy=p.cost/BUSY_CONCURRENCY, rb=busy/g.cost, both=p.correct&&g.correct;
   const say=pickK==="large"?`The router sent this one to the large model.`
-    : `On a busy GPU the router's pick costs $${busy.toFixed(5)} against $${g.cost.toFixed(5)} for the large model, `
+    : `Estimated at ${BUSY_CONCURRENCY} requests sharing the GPU, the router's pick costs $${busy.toFixed(5)} against $${g.cost.toFixed(5)} for the large model, `
       +(rb<1?`${(1/rb).toFixed(1)}× cheaper`:`${rb.toFixed(1)}× more`)
       +(both?", and both got it right.":".")
       +(r>1?` With one request on the GPU it costs ${r.toFixed(1)}× more, because the GPU sits idle between tokens.`:` Even with one request on the GPU it costs ${(1/r).toFixed(1)}× less.`);

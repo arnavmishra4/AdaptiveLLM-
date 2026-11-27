@@ -81,7 +81,11 @@ def test_example_chip_replays_recorded(tmp_path):
     dom, log = run_page(tmp_path, 'pick(0); $("go").click();')
     assert "Uncaught" not in log
     assert len(re.findall(r'<article class="lane', dom)) == 4
-    assert "busy GPU: $" in dom or "same at any load" in dom
+    assert "est. at 8 concurrent: $" in dom or "same at any load" in dom
+    assert "busy GPU" not in dom
+    lanes = dom[dom.index('id="lanes"'):dom.index('id="score"')]
+    assert "14 ms (benchmark)" in lanes
+    assert "simulated replay" in dom
 
 
 EVENTS = [
@@ -145,7 +149,9 @@ def test_live_mode_uses_api(tmp_path):
     assert len(re.findall(r'<article class="lane', dom)) == 2
     assert "Medium + EAGLE" in dom and "Steel rails sing." in dom
     assert "$0.00123" in dom
-    assert "busy GPU: $0.00015" in dom  # self-hosted live lane: cost/8
+    assert "est. at 8 concurrent: $0.00015" in dom  # self-hosted live lane: cost/8
+    lanes = dom[dom.index('id="lanes"'):dom.index('id="score"')]
+    assert "9 ms" in lanes and "14 ms" not in lanes  # real route_ms from /route
     stamps = re.findall(r'class="verdict-stamp[^"]*">([^<]+)<', dom)
     assert stamps == ["Not graded live"] * 2
 
@@ -215,3 +221,12 @@ def test_missing_data_shows_message(tmp_path):
     dom, log = run_page(tmp_path, drop=["demo.json"])
     assert "Uncaught" not in log
     assert "Couldn't load the benchmark data" in dom
+
+
+def test_live_numbers_sent_as_strings(tmp_path):
+    ev = [{**e, "latency_s": "3.2", "ttft_s": "1.1", "tokens_in": "20", "tokens": "9", "cost": "0.00123"}
+          if e.get("type") == "done" and e["lane"] == "pick" else e for e in EVENTS]
+    dom, log = _live(tmp_path, _stub(events=ev), '"Write a haiku about trains"')
+    assert "Uncaught" not in log
+    lanes = dom[dom.index('id="lanes"'):dom.index('id="score"')]
+    assert "$0.00123" in lanes and "3.2s" in lanes and "stream ended" not in lanes
