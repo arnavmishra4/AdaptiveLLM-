@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdaptiveLLM: which model should answer this?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<style>
+:root{
+  --bg:#000000; --surface:#0B0D12; --ink:#EDEFF2;
+  --small:#4CC38A; --medium:#E0A33A; --eagle:#7C9EF0; --large:#E8705F;
+  --dim:#8D949E; --line:rgba(237,239,242,.12);
+  --deep:color-mix(in srgb,var(--bg) 72%,#000);
+  /* old names still used by inline styles in the script */
+  --chalk:var(--ink); --night:var(--bg); --panel:var(--surface);
+  --disp:"Barlow Condensed",system-ui,sans-serif; --body:"Barlow",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html{background:var(--bg);color:var(--ink);font:400 17px/1.55 var(--body);font-variant-numeric:tabular-nums;letter-spacing:0}
+body{margin:0;overflow-x:hidden;background:var(--bg)}
+#stars{position:fixed;inset:0;width:100vw;height:100vh;z-index:-1;pointer-events:none}
+.sec{border-top:0!important;position:relative}
+.sec::before{content:"";position:absolute;left:0;right:0;top:-7px;height:14px;opacity:.45;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='14'%3E%3Cpath d='M0 7 Q20 0 40 7 T80 7 T120 7 T160 7' fill='none' stroke='%23EDEFF2' stroke-width='1'/%3E%3C/svg%3E") repeat-x;background-size:160px 14px;animation:osc 9s linear infinite}
+@keyframes osc{to{background-position:160px 0}}
+
+a{color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 24px}
+.vh{position:absolute;left:-9999px}
+header.top{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:24px 0 0;flex-wrap:wrap}
+.brand{font:700 22px/1 var(--disp)}
+.brand span{color:var(--dim);font:400 15px var(--body);margin-left:8px}
+nav.links{display:flex;gap:24px;font-size:15px}
+nav.links a{color:var(--dim);text-decoration:none}
+nav.links a:hover{color:var(--ink)}
+
+/* glide numbers */
+.flap{display:inline-block;font:600 32px/1.1 var(--disp);color:var(--ink);text-align:right}
+
+/* hero */
+.hero{display:grid;grid-template-columns:repeat(12,1fr);gap:0 24px;padding:48px 0 0;align-items:end}
+h1{font:700 clamp(56px,7vw,96px)/.92 var(--disp);margin:0;grid-column:1/9}
+.lede{grid-column:1/8;max-width:52ch;color:var(--dim);font:500 22px/1.35 var(--body);margin:24px 0 0}
+.board{grid-column:9/13;grid-row:1/3;align-self:end;border:1px solid var(--line);border-radius:4px;padding:16px 24px 8px;display:grid;grid-template-columns:1fr auto;column-gap:24px}
+.board .live{grid-column:1/-1;font:500 15px var(--body);color:var(--dim);padding-bottom:8px}
+.board span,.board .flap{border-top:1px solid var(--line);padding:8px 0;align-self:stretch;display:flex;align-items:center}
+.board .flap{justify-content:flex-end}
+.board span{font:400 15px var(--body);color:var(--dim)}
+.yard{position:relative;margin-top:48px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+#yard{display:block;width:100%;height:420px}
+.ticker{position:absolute;left:0;top:24px;width:28%;font-size:13px;color:var(--dim);line-height:1.5;height:120px;overflow:hidden;mask-image:linear-gradient(#000 40%,transparent)}
+.ticker div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ticker div:first-child{color:var(--ink)}
+
+/* ask */
+.ask-wrap{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:start;margin:24px 0 0}
+.ask{border:1px solid var(--line);background:var(--deep);border-radius:4px;padding:16px}
+.ask:focus-within{border-color:var(--ink)}
+.ask textarea{width:100%;border:0;background:transparent;font:400 17px/1.55 var(--body);color:var(--ink);resize:none;min-height:56px}
+.ask textarea:focus{outline:none}
+.ask textarea::placeholder{color:var(--dim)}
+.ask-row{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);flex-wrap:wrap}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chips button{font:500 15px var(--body);background:transparent;border:1px solid var(--line);border-radius:4px;padding:4px 12px;cursor:pointer;color:var(--dim)}
+.chips button:hover{color:var(--ink)}
+.chips button[aria-pressed=true]{border-color:var(--ink);color:var(--ink)}
+.mode{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.mode button{font:500 15px var(--body);border:0;background:transparent;padding:4px 12px;cursor:pointer;color:var(--dim)}
+.mode button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.go{font:600 17px var(--body);background:var(--ink);color:var(--bg);border:1px solid var(--ink);border-radius:4px;padding:16px 32px;cursor:pointer;text-decoration:none;display:inline-block}
+.go:hover{background:transparent;color:var(--ink)}
+.ghost{font:500 15px var(--body);background:transparent;border:1px solid var(--line);border-radius:4px;padding:8px 16px;cursor:pointer;color:var(--ink);text-decoration:none;display:inline-block}
+.ghost:hover{border-color:var(--ink)}
+
+/* lanes */
+.stage{margin:48px 0 0}
+.decision{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font:400 15px var(--body);color:var(--dim);padding-bottom:16px;border-bottom:1px solid var(--line)}
+.decision strong{font:600 32px/1.1 var(--disp);color:var(--ink)}
+.conf{display:flex;height:8px;width:300px;overflow:hidden;background:var(--surface)}
+.conf i{display:block;height:100%;width:0}
+.lanes{display:grid;gap:16px;margin:24px 0 0}
+.lanes.n4{grid-template-columns:repeat(4,1fr)}
+.lanes.n2{grid-template-columns:repeat(2,1fr)}
+.lane{background:var(--surface);border-radius:4px;display:flex;flex-direction:column;position:relative;overflow:hidden;min-width:0}
+.lane.picked{outline:2px solid var(--c);outline-offset:0}
+.rail{height:16px;position:relative;background:var(--deep)}
+.rail::before{content:"";position:absolute;left:8px;right:8px;top:7px;height:2px;background:repeating-linear-gradient(90deg,var(--line) 0 8px,transparent 8px 12px)}
+.rail .tr{position:absolute;top:4px;left:8px;width:14px;height:8px;background:var(--c)}
+.rail .done{position:absolute;right:30px;top:0;font:500 13px/16px var(--body);color:var(--dim);opacity:0}
+.lane-head{padding:16px 16px 4px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.lane-name{font:600 22px/1.1 var(--disp);color:var(--c)}
+.lane-model{font-size:13px;color:var(--dim)}
+.badge{font:600 13px var(--body);background:var(--c);color:var(--bg);border-radius:2px;padding:2px 8px;white-space:nowrap}
+.badge.base{background:var(--ink)}
+.meters{display:grid;grid-template-columns:1fr 1fr;margin:8px 16px 0;gap:8px}
+.meter{background:var(--deep);border-radius:4px;padding:8px 12px}
+.meter .flap{font:600 22px/1.1 var(--disp);text-align:left;display:block}
+.meter small{display:block;color:var(--dim);font-size:13px;margin-top:4px}
+.out{padding:12px 16px;font-size:15px;line-height:1.55;overflow:auto;height:250px;color:var(--ink)}
+.out p{margin:0 0 .6em}
+.out .caret{display:inline-block;width:6px;height:1em;background:var(--c);vertical-align:-2px}
+.out table{border-collapse:collapse;font-size:13px}.out td,.out th{border:1px solid var(--line);padding:2px 4px}
+.out code{background:var(--deep);padding:0 4px;border-radius:2px}
+.out pre{background:var(--deep);padding:8px;border-radius:4px;overflow:auto}
+.verdict-stamp{margin:4px 16px 0;font:600 13px/1.4 var(--body);align-self:flex-start;border:1px solid var(--ink);border-radius:2px;padding:2px 8px;opacity:0;transition:opacity .15s}
+.verdict-stamp.show{opacity:1}
+.verdict-stamp.ok{background:var(--ink);color:var(--bg)} .verdict-stamp.bad{background:transparent;color:var(--ink)}
+.why{padding:12px 16px 16px;font-size:13px}
+.tl{display:flex;height:8px;overflow:hidden;background:var(--deep);margin-bottom:12px}
+.tl i{display:block;height:100%;width:0}
+.why dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 12px;margin:0}
+.why dt{color:var(--dim)} .why dd{margin:0;font:600 17px var(--disp)}
+.how{margin:8px 0 0;color:var(--dim)}
+.score{display:grid;grid-template-columns:repeat(3,1fr);gap:32px;margin:32px 0 0;padding:24px 0 0;border-top:1px solid var(--line)}
+.score h3{font:600 17px var(--body);margin:0 0 12px}
+.bar-row{display:grid;grid-template-columns:120px 1fr 80px;align-items:center;gap:12px;margin:8px 0;font-size:15px;color:var(--dim)}
+.bar{height:8px;background:var(--deep);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--c);width:0}
+.bar-row span:last-child{text-align:right;font:600 17px var(--disp);color:var(--ink)}
+.note{font:500 22px/1.35 var(--body);color:var(--dim);max-width:60ch;margin:0}
+.note a{color:var(--ink)}
+.say{grid-column:1/-1;font:500 22px/1.35 var(--body);margin:0;max-width:60ch}
+
+/* editorial sections: heading left (4/12), content right (8/12) */
+.sec{display:grid;grid-template-columns:repeat(12,1fr);gap:0 24px;margin-top:96px;padding-top:48px;border-top:1px solid var(--line)}
+.sec-head{grid-column:1/5;padding-right:24px}
+.sec-body{grid-column:5/13;min-width:0}
+.full{grid-column:1/-1;margin-top:32px;min-width:0}
+.sec h2{font:600 32px/1.1 var(--disp);margin:0 0 16px}
+.sec .intro{color:var(--dim);max-width:64ch;margin:0 0 24px}
+.fine{color:var(--dim);font-size:13px;line-height:1.4;max-width:80ch;margin:16px 0 0}
+#loadsec{margin-top:128px}
+#loadsec h2{font-size:48px;line-height:1}
+
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:4px;overflow:hidden;margin:0 0 32px}
+.stats div{background:var(--bg);padding:24px 16px}
+.stats b{display:block;font:600 48px/1 var(--disp);color:var(--ink);margin-bottom:8px}
+.stats span{color:var(--dim);font-size:15px;line-height:1.45;display:block}
+.speed{display:grid;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:4px;overflow:hidden;margin-bottom:16px}
+.srow{display:grid;grid-template-columns:180px 1fr 80px;gap:24px;align-items:center;background:var(--bg);padding:12px 16px}
+.srow .lbl strong{font:600 22px/1.1 var(--disp);color:var(--c)} .srow .lbl small{display:block;color:var(--dim);font-size:13px}
+.strack{height:8px;background:var(--deep);position:relative;overflow:hidden}
+.strack i{position:absolute;inset:0 auto 0 0;width:0;background:var(--c)}
+.strack em{display:none}
+.srow b{font:600 22px var(--disp);text-align:right}
+.srow.fin b{color:var(--ink)}
+.race-foot{display:flex;gap:16px 24px;align-items:center;flex-wrap:wrap;color:var(--dim);font-size:15px}
+
+.mscroll{overflow-x:auto}
+.matrix{display:grid;grid-template-columns:180px repeat(5,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.matrix>div{background:var(--bg)}
+.matrix .h{font:600 22px/1.1 var(--disp);padding:16px}
+.matrix .h small{display:block;font:400 13px/1.4 var(--body);color:var(--dim);margin-top:4px}
+.matrix .rt{font:600 22px/1.1 var(--disp);padding:16px}
+.matrix .rt small{display:block;font:400 13px/1.4 var(--body);color:var(--dim);margin-top:4px}
+.cell{padding:16px 16px 20px;position:relative}
+.cell .acc{font:600 32px/1.1 var(--disp)}
+.cell .meta{font-size:13px;line-height:1.4;color:var(--dim);margin-top:4px}
+.cell .meta span{display:block}
+.cell .fill{position:absolute;left:0;bottom:0;height:3px;width:0;background:var(--c)}
+.cell.best{box-shadow:inset 0 0 0 2px var(--c)}
+.cell .mark{font:600 13px var(--body);color:var(--ink);margin-top:8px}
+.share{display:flex;height:6px;overflow:hidden;margin-top:8px}
+.share i{display:block;height:100%;width:0}
+
+.load{display:grid;grid-template-columns:5fr 7fr;gap:48px;align-items:start}
+.gpu{border:1px solid var(--line);border-radius:4px;padding:24px}
+.gpu-top{display:flex;justify-content:space-between;align-items:baseline;color:var(--dim);font-size:15px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.gpu-top .flap{font-size:48px;line-height:1}
+.slots{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;margin:24px 0 12px}
+.slots i{height:32px;background:var(--surface)}
+.slots i.on{background:var(--eagle)}
+input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
+.ticks{display:flex;justify-content:space-between;font-size:13px;color:var(--dim)}
+.cross{margin-top:24px;padding-top:16px;border-top:1px solid var(--ink);font:500 22px/1.35 var(--body);color:var(--dim)}
+.cross strong{color:var(--ink);font-weight:600}
+.rank{position:relative;border-top:1px solid var(--line)}
+.rank .row{position:absolute;left:0;right:0;display:grid;grid-template-columns:220px 1fr 96px;gap:16px;align-items:center;height:56px;border-bottom:1px solid var(--line);transition:transform .3s ease-out}
+.rank .nm{font:600 17px/1.2 var(--body);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rank .nm small{display:block;font:400 15px/1.2 var(--body);color:var(--dim);overflow:hidden;text-overflow:ellipsis}
+.rank .bar{height:12px}
+.rank .bar i{transition:width .3s ease-out}
+.rank .v{text-align:right;white-space:nowrap}
+.rank .v b{display:block;font:600 22px/1.1 var(--disp)}
+.rank .v small{display:block;font-size:13px;line-height:1.3;color:var(--dim)}
+
+.race{display:grid;gap:0;border-top:1px solid var(--line)}
+.rtrack{display:grid;grid-template-columns:180px 1fr 96px;gap:16px;align-items:center;padding:16px 0;border-bottom:1px solid var(--line)}
+.rtrack .lbl strong{font:600 22px/1.1 var(--disp);color:var(--c)} .rtrack .lbl small{display:block;color:var(--dim);font-size:13px}
+.toks{height:32px;background:var(--deep);position:relative;overflow:hidden;display:flex;align-items:center;padding:0 4px;gap:1px}
+.toks i{width:2px;height:16px;background:var(--c);flex:none;animation:pop .2s ease-out}
+.toks i.draft{background:transparent;outline:1px dashed var(--c);outline-offset:-1px;height:12px}
+.toks i.rej{background:var(--dim);opacity:0;animation:rej .5s ease-out forwards}
+@keyframes pop{from{transform:scaleY(0)}}
+@keyframes rej{0%{opacity:.9}100%{opacity:0;transform:translateY(-12px)}}
+.rtrack b{font:600 22px var(--disp);text-align:right}
+.race .race-foot{padding-top:16px}
+.legend{display:flex;gap:16px;font-size:13px;color:var(--dim)}
+.legend i{display:inline-block;width:8px;height:12px;margin-right:4px;vertical-align:-1px}
+
+/* hairline 2x2 grids: rules and what I did */
+.hair{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(2,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.hair>*{background:var(--bg);padding:24px;color:var(--dim)}
+.hair h3{font:600 17px/1.35 var(--body);color:var(--ink);margin:0 0 8px}
+.hair p{margin:0}
+.hair strong{color:var(--ink);font-weight:600}
+.hire h2{font-size:48px;line-height:1}
+.contact{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.contact .ghost{padding:16px 24px;font-size:17px}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:32px;margin-top:96px;padding:48px 0 96px;border-top:1px solid var(--line)}
+.notes h3{font:600 17px var(--body);margin:0 0 8px}
+.notes p{margin:0;color:var(--dim);font-size:15px;line-height:1.45}
+
+@media (max-width:980px){
+  .hero,.sec{display:block}
+  .board{margin-top:24px;max-width:420px}
+  .ticker{display:none}
+  .sec-head{padding-right:0}
+  .ask-wrap,.load{grid-template-columns:1fr}
+  .lanes.n4,.lanes.n2,.score,.notes,.hair{grid-template-columns:1fr}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .matrix{grid-template-columns:120px repeat(5,minmax(140px,1fr));min-width:840px}
+  .srow{grid-template-columns:120px 1fr 64px;gap:12px}
+  .rtrack{grid-template-columns:120px 1fr 80px}
+  .rank .row{grid-template-columns:150px 1fr 84px;gap:12px}
+  .conf{width:180px}
+}
+@media (max-width:600px){.wrap{padding:0 16px} .lede{font-size:19px} .rank .row{grid-template-columns:minmax(0,1fr) 56px 76px} #loadsec h2,.hire h2{font-size:32px;line-height:1.1} .stats b{font-size:32px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<canvas id="stars" aria-hidden="true"></canvas>
+<div class="wrap">
+  <header class="top"><div class="brand">Arnav Mishra<span>case study: AdaptiveLLM</span></div><nav class="links"><a href="https://github.com/arnavmishra4/AdaptiveLLM">Code and results</a><a href="#hire">Work with me</a></nav></header>
+
+  <section class="hero">
+    <h1>Which model should answer this?</h1>
+    <p class="lede">I built an LLM gateway that sends each prompt to the cheapest model it expects to get right, then measured whether that actually saves money. Below, the 200 benchmark prompts run through it, replayed from the real results.</p>
+    <div class="board" aria-live="off">
+      <div class="live">Replaying the test set</div>
+      <span>Prompts routed</span><div class="flap" id="f-n"></div>
+      <span>Answered right</span><div class="flap" id="f-ok"></div>
+      <span>Cost per 1,000</span><div class="flap" id="f-c"></div>
+      <span>Always-large would cost</span><div class="flap" id="f-cl"></div>
+    </div>
+  </section>
+  <div class="yard">
+    <div class="ticker" id="ticker" aria-hidden="true"></div>
+    <canvas id="yard" role="img" aria-label="Prompts flowing through the router to three models"></canvas>
+  </div>
+
+  <section>
+    <div class="ask-wrap">
+      <div class="ask">
+        <label for="q" class="vh">Your prompt</label>
+        <textarea id="q" rows="2" placeholder="Pick an example, or type your own"></textarea>
+        <div class="ask-row">
+          <div class="chips" id="ex"></div>
+          <div class="mode" role="group" aria-label="Mode">
+            <button id="m-rec" aria-pressed="true">All four, recorded</button>
+            <button id="m-live" aria-pressed="false">Live: pick vs large</button>
+          </div>
+        </div>
+      </div>
+      <button class="go" id="go">Route it</button>
+    </div>
+
+    <div class="stage" id="stage" hidden>
+      <div class="decision" aria-live="polite"><span>Router sent it to</span><strong id="dest">…</strong><div class="conf" id="conf"></div><span id="confTxt"></span></div>
+      <p class="note" id="note" aria-live="polite" hidden></p>
+      <div class="lanes n4" id="lanes"></div>
+      <div class="score" id="score" hidden></div>
+    </div>
+  </section>
+
+  <section class="sec" id="groqsec">
+    <div class="sec-head"><h2>The baseline I couldn't beat at low load: gpt-oss-120b on Groq</h2></div>
+    <div class="sec-body">
+      <p class="intro">Every routing decision is measured against one option: send everything to gpt-oss-120b on Groq. It was the fastest, the most accurate and, at low traffic, the cheapest. Here are the four models writing a typical answer at their measured median speed, in real time.</p>
+      <div class="stats">
+        <div><b>642</b><span>tokens a second</span></div>
+        <div><b>0.47</b><span>seconds to first token</span></div>
+        <div><b>90%</b><span>answered right, best of all four</span></div>
+        <div><b>21×</b><span>the writing speed of my 8B on one L4</span></div>
+      </div>
+      <div class="speed" id="speed"></div>
+      <div class="race-foot"><button class="ghost" id="race2">Run the race</button><span>Median answer length and writing speed for each model across the 200 test prompts.</span></div>
+      <p class="fine">Groq serves the model on its own LPU chips. Ours run on a single rented L4 GPU, so this is the hosted option against a budget self-hosted one, not like for like.</p>
+    </div>
+  </section>
+
+  <section class="sec" id="types">
+    <div class="sec-head"><h2>What each kind of task costs</h2></div>
+    <div class="sec-body"><p class="intro">The 200 prompts split by kind. Each tile shows how often the model got it right, the cost of 1,000 answers and the median time. The outlined tile is the cheapest model that's right at least 85% of the time.</p></div>
+    <div class="full">
+      <div class="mscroll" tabindex="0" aria-label="Accuracy, cost and time by task type"><div class="matrix" id="matrix"></div></div>
+      <p class="fine">Maths and exam questions are marked against the known answer. Open writing and code are judged by the large model against its own answer, so it scores 100% there by construction.</p>
+    </div>
+  </section>
+
+  <section class="sec" id="loadsec">
+    <div class="sec-head"><h2>When does routing pay off?</h2></div>
+    <div class="sec-body"><p class="intro">Groq bills the large model by the token. Our small and medium models run on a rented GPU billed by the second, busy or idle. One request at a time, the GPU mostly waits, so always-large is cheapest. Fill the GPU with more requests and the order changes.</p></div>
+    <div class="full load">
+      <div class="gpu">
+        <div class="gpu-top"><span>Requests sharing one L4 GPU</span><div class="flap" id="f-conc"></div></div>
+        <div class="slots" id="slots"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <input type="range" id="conc" min="1" max="8" step="1" value="1" aria-label="Requests sharing a GPU">
+        <div class="ticks"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span></div>
+        <div class="cross" id="cross"></div>
+      </div>
+      <div><div class="rank" id="rank"></div></div>
+    </div>
+  </section>
+
+  <section class="sec" id="eaglesec">
+    <div class="sec-head"><h2>Speculative decoding made the 8B model 1.9× faster</h2></div>
+    <div class="sec-body">
+      <p class="intro">I added <a href="https://arxiv.org/abs/2503.01840">EAGLE-3</a> (Li et al., 2025), using an off-the-shelf draft head for Qwen3-8B on vLLM. The draft head guesses the next tokens and the 8B model checks them in one pass, keeping the ones it agrees with. Same GPU and same accuracy (63% vs 63%), measured on all 200 answers.</p>
+      <div class="race">
+        <div class="rtrack" style="--c:var(--medium)"><div class="lbl"><strong>Qwen3-8B</strong><small>one token per step</small></div><div class="toks" id="t1"></div><b id="r1v">0</b></div>
+        <div class="rtrack" style="--c:var(--eagle)"><div class="lbl"><strong>+ EAGLE-3</strong><small>drafts, then verifies</small></div><div class="toks" id="t2"></div><b id="r2v">0</b></div>
+        <div class="race-foot"><button class="ghost" id="race">Run the race</button><span>29.9 vs 56.5 tokens a second, 31% of drafts accepted</span>
+          <div class="legend"><span><i style="background:var(--eagle)"></i>kept</span><span><i style="outline:1px dashed var(--eagle);outline-offset:-1px"></i>drafted</span><span><i style="background:var(--dim)"></i>rejected</span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="advice">
+    <div class="sec-head"><h2>What I'd tell a team from these results</h2></div>
+    <div class="sec-body">
+      <div class="hair rules">
+        <div><h3>Low or bursty traffic: use a cheap hosted API</h3><p>One request at a time, Groq's 120B model cost $0.19 per 1,000 answers and was right 90% of the time. My GPUs cost 3× more, mostly paying for idle time.</p></div>
+        <div><h3>Busy GPUs: self-hosting and routing start to pay</h3><p>Routing broke even at about 6 requests sharing a GPU. Below that, the idle time costs more than the tokens you save.</p></div>
+        <div><h3>Self-hosting? Turn on speculative decoding</h3><p>EAGLE-3 speculative decoding made the 8B model 1.9× faster on the same GPU with the same accuracy. It took one serving setting and cost no accuracy.</p></div>
+        <div><h3>Route by task, not by size</h3><p>On maths, the 8B model beat the 120B (92% vs 85%). On open writing and code, the small models failed. A simple "pick by task type" rule chose the right model as often as my trained router (64% vs 60%).</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="did">
+    <div class="sec-head"><h2>What I did</h2></div>
+    <div class="sec-body">
+      <ul class="hair did">
+        <li><strong>Built the gateway:</strong> vLLM on Modal GPUs, a Groq tier, LiteLLM in front, a 14 ms router and a semantic cache.</li>
+        <li><strong>Benchmarked it:</strong> 500 labelled prompts, 11 strategies, costs at real list prices, 95% confidence intervals.</li>
+        <li><strong>Caught a silent bug in my own results:</strong> some "large" answers had quietly fallen back to the medium model. I added per-call checks and re-ran everything.</li>
+        <li><strong>Reported what didn't work:</strong> the router lost to always-large at low load, and the cache had to be switched off.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sec hire" id="hire">
+    <div class="sec-head"><h2>Deciding whether to self-host?</h2></div>
+    <div class="sec-body">
+      <p class="intro">I'll benchmark your real prompts against your options and tell you the cheapest, including when that's "stay on the API".</p>
+      <div class="contact"><a class="go" href="mailto:mishraarnav32@gmail.com">Email me</a><a class="ghost" href="https://www.linkedin.com/in/arnavmishra12/">LinkedIn</a></div>
+    </div>
+  </section>
+
+  <section class="notes">
+    <div><h3>Recorded or live</h3><p>Recorded mode replays saved benchmark answers at their measured speed. Live mode runs your prompt on the router's pick and on the large model; the first live run waits about a minute for a GPU to start.</p></div>
+    <div><h3>How cost is counted</h3><p>GPU answers: seconds on an L4 at Modal's price. Large: tokens at Groq's list price for gpt-oss-120b. Both come from bench/prices.yaml.</p></div>
+    <div><h3>The cache is off</h3><p>No similarity setting kept wrong cached answers under 1% on paraphrase data, so only near-identical prompts would reuse an answer. The demo doesn't use it.</p></div>
+  </section>
+</div>
+
+<script src="config.js"></script>
+<script>
+fetch("demo.json").then(r=>r.json()).then(D=>{
+const STREAM=D.stream, EX=D.examples, LOAD=D.load, BYTYPE=D.bytype;
+const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const $=id=>document.getElementById(id);
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const COL={small:css("--small"),"medium-eagle":css("--eagle"),medium:css("--medium"),large:css("--large")};
+const perK=v=>"$"+(v*1000).toFixed(2);
+const TIERS=[
+  {k:"small",name:"Small",model:"Qwen2.5-1.5B on an L4",c:"var(--small)"},
+  {k:"medium",name:"Medium",model:"Qwen3-8B on an L4",c:"var(--medium)"},
+  {k:"medium-eagle",name:"Medium + EAGLE",model:"Qwen3-8B + EAGLE-3 on an L4",c:"var(--eagle)"},
+  {k:"large",name:"Large",model:"gpt-oss-120b on Groq",c:"var(--large)"}];
+
+// numbers glide to their new value (prefix and suffix kept, decimals preserved)
+function flap(el,text){
+  text=String(text); const m=text.match(/^(\D*)(-?[\d.]+)(\D*)$/);
+  if(!m||reduce){el.textContent=text;return;}
+  const [,pre,num,suf]=m, to=parseFloat(num), dec=(num.split(".")[1]||"").length, pad=num.startsWith("0")&&!num.includes(".")?num.length:0;
+  const from=parseFloat(el.dataset.v??to); el.dataset.v=to; cancelAnimationFrame(el._r);
+  const t0=performance.now(), D=450, show=v=>{let s=v.toFixed(dec); if(pad) s=s.padStart(pad,"0"); el.textContent=pre+s+suf;};
+  (function step(now){const f=Math.min(1,(now-t0)/D), e=1-Math.pow(1-f,3); show(from+(to-from)*e); if(f<1) el._r=requestAnimationFrame(step);})(t0);
+}
+
+// ---------- hero yard: 200 real routing decisions as trains ----------
+const cv=$("yard"), cx=cv.getContext("2d"); let W,H,DPR=Math.min(2,devicePixelRatio||1);
+const ST={small:{y:.2,label:"Small",sub:"Qwen 1.5B"},"medium-eagle":{y:.5,label:"Medium + EAGLE",sub:"Qwen3-8B"},large:{y:.8,label:"Large",sub:"gpt-oss-120b"}};
+const tally={small:{n:0,ok:0},"medium-eagle":{n:0,ok:0},large:{n:0,ok:0}};
+const INK=css("--ink"), DIM=css("--dim"), LINE=css("--line"), BG=css("--bg");
+let trains=[], rings=[], idx=0, done={n:0,ok:0,c:0,cl:0}, paused=false, focus=null;
+function size(){const r=cv.getBoundingClientRect();W=r.width;H=r.height;cv.width=W*DPR;cv.height=H*DPR;cx.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener("resize",size); size();
+const narrow=()=>W<640, SW=()=>W*(narrow()?.24:.42), EN=()=>W*(narrow()?.56:.80);   // switch x, station x
+let TT=0; const FREQ={small:2.2,"medium-eagle":1.4,large:3.4};
+function wave(tier,x,taper){ return reduce?0:taper*7*Math.sin(x/38 - TT*FREQ[tier]); }
+function pt(tier,f){ const [x,y]=pt0(tier,f); const taper=Math.min(1,f*6)*Math.min(1,(1-f)*14); return [x,y+wave(tier,x,taper)]; }
+function pt0(tier,f){ // position along the track: straight in, curve, straight out
+  const y0=H*.5, y1=H*ST[tier].y, x0=W*.02, xs=SW(), xc=xs+W*.14, xe=EN();
+  const L1=xs-x0, L2=Math.hypot(xc-xs,y1-y0)*1.12, L3=xe-xc, d=f*(L1+L2+L3);
+  if(d<L1) return [x0+d,y0];
+  if(d<L1+L2){const u=(d-L1)/L2, e=u*u*(3-2*u); return [xs+(xc-xs)*u, y0+(y1-y0)*e];}
+  return [xc+(d-L1-L2),y1];
+}
+function track(tier,glow){
+  cx.beginPath(); for(let f=0;f<=1.0001;f+=.01){const[x,y]=pt(tier,f); f?cx.lineTo(x,y):cx.moveTo(x,y);}
+  cx.lineWidth=glow?4:2; cx.strokeStyle=glow?COL[tier]:LINE; cx.stroke();
+}
+function spawn(){
+  if(paused||reduce) return;
+  const r=STREAM[idx%STREAM.length]; idx++;
+  trains.push({r,f:0,v:1/(60*(0.9+Math.min(r.t,14)*.12))});
+  const tk=$("ticker"); const d=document.createElement("div"); d.textContent=r.q; tk.prepend(d); while(tk.children.length>8) tk.lastChild.remove();
+}
+function arrive(t){
+  const r=t.r; tally[r.p].n++; tally[r.p].ok+=r.ok;
+  done.n++; done.ok+=r.ok; done.c+=r.c; done.cl+=r.cl;
+  if(done.n>STREAM.length){done={n:1,ok:+r.ok,c:r.c,cl:r.cl}; for(const k in tally){tally[k]={n:0,ok:0};} tally[r.p]={n:1,ok:+r.ok};}
+  flap($("f-n"),String(done.n).padStart(3,"0")); flap($("f-ok"),Math.round(done.ok/done.n*100)+"%");
+  flap($("f-c"),perK(done.c/done.n)); flap($("f-cl"),perK(done.cl/done.n));
+  if(r.ok&&!reduce){const[x,y]=pt(r.p,1); rings.push({x,y,l:1});}   // ink ring for a right answer, nothing for a wrong one
+}
+let lastT=performance.now();
+function frame(now){
+  now=now||performance.now(); const dt=Math.min(4,(now-lastT)/16.67); lastT=now; TT=now/1000;
+  cx.clearRect(0,0,W,H);
+  for(const k in ST) track(k, focus?focus===k:false);
+  // switch box
+  cx.fillStyle=INK; cx.beginPath(); cx.roundRect(SW()-40,H*.5-18,80,36,4); cx.fill();
+  cx.fillStyle=BG; cx.font="600 20px 'Barlow Condensed'"; cx.textAlign="center"; cx.fillText("Router",SW(),H*.5+7);
+  cx.fillStyle=DIM; cx.font="400 13px Barlow"; cx.fillText("14 ms on CPU",SW(),H*.5+38);
+  // stations
+  for(const k in ST){const y=H*ST[k].y, x=EN()+18, t=tally[k];
+    cx.textAlign="left"; cx.fillStyle=COL[k]; cx.font=`600 ${narrow()?17:22}px 'Barlow Condensed'`; cx.fillText(ST[k].label,x,y+2);
+    cx.fillStyle=DIM; cx.font="400 13px Barlow";
+    cx.fillText(focus?ST[k].sub:`${t.n} sent, ${t.n?Math.round(t.ok/t.n*100):0}% right`,x,y+20);
+    cx.beginPath(); cx.arc(EN()+4,y,5,0,7); cx.fillStyle=COL[k]; cx.fill();}
+  // trains
+  for(const t of trains){
+    t.f=Math.min(1,t.f+t.v*dt*(t.big?0.55:1)); const n=t.big?14:7;
+    for(let j=n;j>=0;j--){const[x,y]=pt(t.r.p,Math.max(0,t.f-j*.006)); cx.beginPath(); cx.arc(x,y,(t.big?10:4.5)*(1-j/n*.7),0,7);
+      cx.fillStyle=COL[t.r.p]; cx.globalAlpha=(1-j/n)*.9; cx.fill();}
+    cx.globalAlpha=1;
+    if(t.big){const[x,y]=pt(t.r.p,t.f); cx.shadowColor=COL[t.r.p]; cx.shadowBlur=30; cx.beginPath(); cx.arc(x,y,11,0,7); cx.fillStyle=INK; cx.fill(); cx.shadowBlur=0;}
+    if(t.f>=1&&!t.gone){t.gone=true; if(!t.big) arrive(t); else t.cb&&t.cb();}
+  }
+  trains=trains.filter(t=>!t.gone);
+  for(const s of rings){s.l-=.042*dt; cx.globalAlpha=Math.max(0,s.l); cx.strokeStyle=INK; cx.lineWidth=1.5; cx.beginPath(); cx.arc(s.x,s.y,6+10*(1-s.l),0,7); cx.stroke();}
+  cx.globalAlpha=1; rings=rings.filter(s=>s.l>0);
+  requestAnimationFrame(frame);
+}
+flap($("f-n"),"000");flap($("f-ok"),"0%");flap($("f-c"),"$0.00");flap($("f-cl"),"$0.00");
+if(!reduce){setInterval(spawn,600); requestAnimationFrame(frame);}
+else{ // static summary for reduced motion
+  STREAM.forEach(r=>arrive({r})); requestAnimationFrame(frame);}
+
+// ---------- ask ----------
+const label={gsm8k:"Maths word problem",mmlu:"Exam question",open:"Open writing",code:"Code"};
+let cur=0, mode="rec", timers=[];
+EX.forEach((e,i)=>{const b=document.createElement("button");b.textContent=label[e.source];b.setAttribute("aria-pressed",i===0);
+  b.onclick=()=>{cur=i;[...$("ex").children].forEach((x,j)=>x.setAttribute("aria-pressed",j===i));$("q").value=e.prompt;};$("ex").appendChild(b);});
+$("q").value=EX[0].prompt;
+const setMode=m=>{mode=m;$("m-rec").setAttribute("aria-pressed",m==="rec");$("m-live").setAttribute("aria-pressed",m==="live");};
+$("m-rec").onclick=()=>setMode("rec"); $("m-live").onclick=()=>setMode("live");
+$("go").onclick=route;
+
+function render(el,text,final){
+  if(!final||!window.marked){el.textContent=text; const c=document.createElement("span");c.className="caret";if(!final)el.appendChild(c);return;}
+  const m=[]; let t=text.replace(/\\\[|\\\]/g,"$$$$").replace(/\\\(|\\\)/g,"$$"); t=t.replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/g,x=>{m.push(x);return "@@"+(m.length-1)+"@@";}); el.innerHTML=marked.parse(t).replace(/@@(\d+)@@/g,(_,i)=>m[i]);
+  window.renderMathInElement&&renderMathInElement(el,{delimiters:[{left:"$$",right:"$$",display:true},{left:"$",right:"$",display:false}],throwOnError:false});
+}
+let pend, ctl, liveT=[];
+const tierName=k=>TIERS.find(t=>t.k===k).name;
+const esc=s=>String(s).replace(/[&<>"]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
+const toExamples=`<a href="#ex" onclick="document.querySelector('#ex button').focus()">Try one of the examples</a>, they replay recorded answers from all four models.`;
+function reset(){ // stop whatever the last Route it started
+  clearTimeout(pend); timers.forEach(clearInterval); timers=[]; liveT.forEach(clearInterval); liveT=[];
+  ctl&&ctl.abort(); ctl=null; $("lanes").innerHTML=""; $("score").hidden=true; $("note").hidden=true;
+  $("stage").hidden=false; $("stage").querySelector(".decision").hidden=false;
+  $("conf").innerHTML=""; $("confTxt").textContent=""; $("dest").textContent="…";
+}
+function note(html){
+  $("stage").querySelector(".decision").hidden=true; $("lanes").innerHTML=""; $("note").innerHTML=html; $("note").hidden=false;
+}
+function decide(pickK,pr){
+  paused=true; focus=pickK;
+  // the prompt becomes one big train
+  trains.push({r:{p:pickK,q:$("q").value,t:1},f:0,v:1/90,big:true,cb:()=>{paused=false;focus=null;}});
+  $("dest").textContent=tierName(pickK);
+  if(pr) probs(pr);
+}
+function probs(pr){
+  $("conf").innerHTML=["small","medium","large"].map(k=>`<i style="background:${COL[k==="medium"?"medium-eagle":k]}" data-w="${pr[k]*100}"></i>`).join("");
+  setTimeout(()=>[...$("conf").children].forEach(i=>i.style.width=i.dataset.w+"%"),50);
+  $("confTxt").textContent=`Small ${Math.round(pr.small*100)}%, Medium ${Math.round(pr.medium*100)}%, Large ${Math.round(pr.large*100)}%`;
+}
+function route(){
+  reset();
+  const text=$("q").value.trim(), i=EX.findIndex(e=>e.prompt.trim()===text);
+  if(i>=0){ // an example's prompt: replay the recorded answers
+    cur=i; [...$("ex").children].forEach((x,j)=>x.setAttribute("aria-pressed",j===i));
+    const e=EX[i], pickK=e.pick==="medium"?"medium-eagle":e.pick;
+    decide(pickK,e.probs);
+    pend=setTimeout(()=>lanes(e,pickK), reduce?0:900);
+  } else if(!text) note(`Type a prompt first, or pick an example. ${toExamples}`);
+  else if(!window.DEMO_API) note(`Live mode isn't connected right now, so typed prompts can't run. ${toExamples}`);
+  else live(text);
+  $("stage").scrollIntoView({behavior:reduce?"auto":"smooth",block:"start"});
+}
+
+// ---------- live: POST /live, read its event stream into two lanes (router's pick and large) ----------
+async function live(text){
+  const api=window.DEMO_API.replace(/\/$/,""), c=ctl=new AbortController(), post=p=>fetch(api+p,{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt:text}),signal:c.signal});
+  post("/route").then(r=>r.ok&&r.json()).then(j=>{if(j&&ctl===c) probs(j.probs);}).catch(()=>{});
+  let res;
+  try{ res=await post("/live"); }catch(err){ if(ctl===c) note(`Couldn't reach the live API. ${toExamples}`); return; }
+  if(!res.ok){
+    const j=await res.json().catch(()=>({})), m=j.message??(typeof j.detail==="string"?j.detail:null);
+    if(ctl!==c) return;
+    if(res.status===429) note(`${esc(m||"The live demo limit is reached for today.")} ${toExamples}`);
+    else if(res.status===422) note(`That prompt can't be sent: it needs 1 to 2,000 characters. ${toExamples}`);
+    else note(`The live API returned an error (${res.status}). ${toExamples}`);
+    return;
+  }
+  const L={pick:liveLane(0,true),large:liveLane(1,false)}, el=$("lanes");
+  el.className="lanes n2"; el.append(L.pick.d,L.large.d);
+  const on=ev=>{const ln=L[ev.lane]; if(!ln) return;
+    if(ev.type==="tier"){ln.tier(ev.tier); if(ev.lane==="pick") decide(ev.tier);}
+    else if(ev.type==="waiting") ln.wait();
+    else if(ev.type==="token") ln.token(ev.text);
+    else if(ev.type==="done") ln.done(ev);
+    else if(ev.type==="error") ln.fail(ev.message);};
+  try{
+    const rd=res.body.getReader(), dec=new TextDecoder(); let buf="";
+    for(;;){const {value,done}=await rd.read(); if(done) break; buf+=dec.decode(value,{stream:true});
+      let k; while((k=buf.indexOf("\n\n"))>=0){const chunk=buf.slice(0,k); buf=buf.slice(k+2);
+        for(const line of chunk.split("\n")) if(line.startsWith("data:")) on(JSON.parse(line.slice(5)));}}
+  }catch(err){}
+  if(ctl===c) for(const ln of Object.values(L)) if(!ln.fin) ln.fail("The stream ended before an answer came back.");
+}
+function liveLane(ix,isPick){
+  const d=document.createElement("article"), t0=performance.now();
+  d.className="lane"+(isPick?" picked":""); d.style.setProperty("--c","var(--dim)");
+  d.innerHTML=`<div class="rail"><div class="tr"></div><div class="done">arrived</div></div>
+    <div class="lane-head"><div><div class="lane-name">${isPick?"Router's pick":"Large"}</div><div class="lane-model"></div></div><span class="badge${isPick?"":" base"}">${isPick?"router's pick":"baseline"}, live</span></div>
+    <div class="meters"><div class="meter"><div class="flap clk"></div><small>time</small></div><div class="meter"><div class="flap cst"></div><small>cost of this answer</small></div></div>
+    <div class="out" tabindex="0"></div><div class="verdict-stamp"></div><div class="why"></div>`;
+  setTimeout(()=>d.classList.add("in"),ix*110);
+  const q=s=>d.querySelector(s), out=q(".out"), tr=q(".tr"), secs=()=>(performance.now()-t0)/1000;
+  const stamp=s=>{const st=q(".verdict-stamp"); st.className="verdict-stamp bad"; st.textContent=s; setTimeout(()=>st.classList.add("show"),30);};
+  flap(q(".clk"),"0.0s"); flap(q(".cst"),"$0.00000");
+  let k="large", text="";
+  const ln={d,waiting:false,fin:false,
+    tier(tier){k=tier; const t=TIERS.find(x=>x.k===tier); q(".lane-name").textContent=t.name; q(".lane-model").textContent=t.model; d.style.setProperty("--c",t.c);},
+    token(s){ln.waiting=false; text+=s; render(out,text,false); out.scrollTop=out.scrollHeight;
+      tr.style.left=`calc(${Math.min(.95,text.length/1200)} * (100% - 32px) + 10px)`;},  // ~300 tokens max, so ~1,200 characters
+    done(ev){ln.end(); render(out,text,true); flap(q(".clk"),ev.latency_s.toFixed(1)+"s");
+      flap(q(".cst"),ev.cost==null?"n/a":"$"+ev.cost.toFixed(5));
+      tr.style.left=`calc(100% - 22px)`; q(".done").style.opacity=1; stamp("Not graded live");
+      q(".why").innerHTML=breakdown(k,ev); setTimeout(()=>q(".why").querySelectorAll(".tl i").forEach(i=>i.style.width=i.dataset.w+"%"),40);},
+    fail(m){ln.end(); if(text) render(out,text,true); else out.textContent=""; stamp(m);},
+    end(){ln.fin=true; ln.waiting=false; clearInterval(id);}};
+  const gpu=()=>{if(ln.waiting&&!text) out.textContent=`GPU starting… ${Math.round(secs())} s`;};
+  ln.wait=()=>{ln.waiting=true; gpu();};
+  const id=setInterval(()=>{const s=secs(); if(((s*10)|0)%2===0) flap(q(".clk"),s.toFixed(1)+"s"); gpu();},100);
+  liveT.push(id);
+  return ln;
+}
+function lanes(e,pickK){
+  timers.forEach(clearInterval); timers=[];
+  const shown=mode==="rec"?TIERS:TIERS.filter(t=>t.k===pickK||t.k==="large");
+  const el=$("lanes"); el.className="lanes n"+shown.length; el.innerHTML=""; $("score").hidden=true;
+  let fin=0;
+  shown.forEach((t,ix)=>{
+    const L=e.lanes[t.k], d=document.createElement("article");
+    d.className="lane"+(t.k===pickK?" picked":""); d.style.setProperty("--c",t.c);
+    const tag=t.k===pickK?`<span class="badge">router's pick</span>`:t.k==="large"?`<span class="badge base">baseline</span>`:"";
+    d.innerHTML=`<div class="rail"><div class="tr"></div><div class="done">arrived</div></div>
+      <div class="lane-head"><div><div class="lane-name">${t.name}</div><div class="lane-model">${t.model}</div></div>${tag}</div>
+      <div class="meters"><div class="meter"><div class="flap clk"></div><small>time</small></div><div class="meter"><div class="flap cst"></div><small>cost of this answer</small></div></div>
+      <div class="out" tabindex="0"></div><div class="verdict-stamp"></div><div class="why"></div>`;
+    el.appendChild(d); setTimeout(()=>d.classList.add("in"),ix*110);
+    const q=s=>d.querySelector(s), out=q(".out"), tr=q(".tr"), rail=q(".rail");
+    const T=L.latency_s*1000, ttft=(L.ttft_s??.3)*1000, t0=performance.now()+ix*110;
+    flap(q(".clk"),"0.0s"); flap(q(".cst"),"$0.00000");
+    const finish=()=>{
+      render(out,L.text,true); flap(q(".clk"),L.latency_s.toFixed(1)+"s"); flap(q(".cst"),"$"+L.cost.toFixed(5));
+      tr.style.left=`calc(100% - 22px)`; q(".done").style.opacity=1;
+      const st=q(".verdict-stamp"); st.className="verdict-stamp "+(L.correct?"ok":"bad"); st.textContent=L.correct?"Correct":"✗ Wrong"; setTimeout(()=>st.classList.add("show"),30);
+      q(".why").innerHTML=breakdown(t.k,L); setTimeout(()=>q(".why").querySelectorAll(".tl i").forEach(i=>i.style.width=i.dataset.w+"%"),40);
+      if(++fin===shown.length) score(e,shown,pickK);
+    };
+    if(reduce){finish();return;}
+    let last=-1;
+    const id=setInterval(()=>{
+      const ms=performance.now()-t0; if(ms<0) return;
+      const f=Math.max(0,Math.min(1,(ms-ttft)/(T-ttft))), n=Math.floor(f*L.text.length);
+      tr.style.left=`calc(${Math.min(1,ms/T)} * (100% - 32px) + 10px)`;
+      if(n!==last){render(out,L.text.slice(0,n),false); out.scrollTop=out.scrollHeight; last=n;}
+      if(((ms/100)|0)%2===0){flap(q(".clk"),(Math.min(ms,T)/1000).toFixed(1)+"s"); flap(q(".cst"),"$"+(L.cost*Math.min(1,ms/T)).toFixed(5));}
+      if(ms>=T){clearInterval(id);finish();}
+    },60);
+    timers.push(id);
+  });
+}
+function breakdown(k,L){
+  const ttft=L.ttft_s??0, route=.014, write=Math.max(0,L.latency_s-ttft), tot=route+L.latency_s;
+  const seg=(w,c)=>`<i style="background:${c}" data-w="${w/tot*100}"></i>`;
+  const n=v=>v??"–";
+  const money=k==="large"?`${n(L.tokens_in)} tokens in × $0.15/M + ${n(L.tokens)} out × $0.60/M`:`${L.latency_s.toFixed(1)} s of an L4 GPU × $0.80/h`;
+  return `<div class="tl">${seg(route,"var(--chalk)")}${seg(ttft,"color-mix(in srgb,var(--c) 45%,var(--deep))")}${seg(write,"var(--c)")}</div>
+  <dl><div><dt>Routing</dt><dd>14 ms</dd></div><div><dt>First word</dt><dd>${ttft.toFixed(2)} s</dd></div><div><dt>Writing</dt><dd>${write.toFixed(1)} s</dd></div>
+  <div><dt>Tokens in / out</dt><dd>${n(L.tokens_in)} / ${n(L.tokens)}</dd></div><div><dt>Speed</dt><dd>${L.tokens==null?"–":Math.round(L.tokens/Math.max(write,.01))+" tok/s"}</dd></div><div><dt>1,000 like it</dt><dd>${L.cost==null?"–":perK(L.cost)}</dd></div></dl>
+  <p class="how">${money}</p>`;
+}
+function score(e,shown,pickK){
+  const b=$("score"); b.hidden=false;
+  const mx=k=>Math.max(...shown.map(t=>e.lanes[t.k][k]));
+  const grp=(title,k,fmt)=>`<div><h3>${title}</h3>${shown.map(t=>`<div class="bar-row" style="--c:${t.c}"><span>${t.name}</span><div class="bar"><i data-w="${e.lanes[t.k][k]/mx(k)*100}"></i></div><span>${fmt(e.lanes[t.k][k])}</span></div>`).join("")}</div>`;
+  const corr=`<div><h3>Got it right</h3>${shown.map(t=>`<div class="bar-row" style="--c:${t.c}"><span>${t.name}</span><div class="bar"><i data-w="${e.lanes[t.k].correct?100:4}"></i></div><span>${e.lanes[t.k].correct?"yes":"no"}</span></div>`).join("")}</div>`;
+  const p=e.lanes[pickK], g=e.lanes.large, r=p.cost/g.cost;
+  const say=pickK==="large"?`The router sent this one straight to the large model, which is the cheapest choice that gets it right.`
+    : r>1?`The router's pick cost ${r.toFixed(1)}× more than the large model and took ${(p.latency_s/g.latency_s).toFixed(1)}× as long, with one request on the GPU.`
+         :`The router's pick cost ${(1/r).toFixed(1)}× less than the large model.`;
+  b.innerHTML=grp("Cost per 1,000 answers","cost",perK)+grp("Time to full answer","latency_s",v=>v.toFixed(1)+" s")+corr+`<p class="say">${say}</p>`;
+  setTimeout(()=>b.querySelectorAll("i[data-w]").forEach(i=>i.style.width=Math.max(1.5,i.dataset.w)+"%"),40);
+}
+
+// ---------- task-type matrix ----------
+const cols=[...TIERS,{k:"router",name:"Router + EAGLE",model:"what AdaptiveLLM sends",c:"var(--chalk)"}];
+const kinds={gsm8k:["Maths","GSM8K word problems"],mmlu:["Exam questions","MMLU multiple choice"],open:["Open writing","explain, describe, advise"],code:["Code","short programming tasks"]};
+(function(){
+  let h=`<div></div>`+cols.map(c=>`<div class="h" style="color:${c.c}">${c.name}<small>${c.model}</small></div>`).join("");
+  for(const [src,row] of Object.entries(BYTYPE)){
+    const cells=cols.map(c=>c.k==="router"?row.router:row.tiers[c.k]);
+    const ok=cells.map((v,i)=>[v,i]).filter(([v,i])=>v.acc>=.85&&cols[i].k!=="router");
+    const best=ok.length?ok.sort((a,b)=>a[0].cost_per_1k-b[0].cost_per_1k)[0][1]:-1;
+    h+=`<div class="rt">${kinds[src][0]}<small>${row.n} prompts</small></div>`;
+    cells.forEach((v,i)=>{const c=cols[i]; let ex="";
+      if(c.k==="router"){const sh=row.router_share, ts=["small","medium-eagle","large"];
+        ex=`<div class="share">${ts.map(t=>`<i style="background:${COL[t]};width:${(sh[t]||0)*100}%"></i>`).join("")}</div><div class="meta">sent ${ts.filter(t=>sh[t]).map(t=>Math.round(sh[t]*100)+"% "+(t==="medium-eagle"?"medium":t)).join(", ")}</div>`;}
+      h+=`<div class="cell ${i===best?"best":""}" style="--c:${c.c}"><div class="acc">${Math.round(v.acc*100)}%</div><div class="meta"><span>${perK(v.cost_per_1k/1000)} per 1,000</span><span>${v.p50_s.toFixed(1)} s median</span></div>${ex}${i===best?`<div class="mark">cheapest at 85%+</div>`:""}<div class="fill" style="width:${v.acc*100}%"></div></div>`;});
+  }
+  $("matrix").innerHTML=h;
+})();
+
+// ---------- load slider ----------
+const NAMES={always_large:["Always large","Groq, billed by the token"],always_small:["Always small","1.5B on the GPU"],always_medium:["Always medium","8B on the GPU"],router_cache_eagle:["Router + EAGLE","the AdaptiveLLM default"],router_small_large:["Router, small or large","skips the medium GPU"]};
+const LC={always_large:"var(--large)",always_small:"var(--small)",always_medium:"var(--medium)",router_cache_eagle:"var(--eagle)",router_small_large:"var(--chalk)"};
+const S=Object.entries(LOAD).map(([k,v])=>{const gpu=(v.c1-v.c8)*8/7; return {k,api:v.c1-gpu,gpu,acc:v.acc};});
+const costAt=(s,c)=>s.api+s.gpu/c;
+const rank=$("rank"); rank.style.height=(S.length*56)+"px";
+S.forEach(s=>{const r=document.createElement("div");r.className="row";r.id="row-"+s.k;r.style.setProperty("--c",LC[s.k]);
+  r.innerHTML=`<div class="nm">${NAMES[s.k][0]}<small>${NAMES[s.k][1]}</small></div><div class="bar"><i></i></div><div class="v"><b></b><small>${Math.round(s.acc*100)}% right</small></div>`;rank.appendChild(r);});
+function load(c){
+  $("f-conc").textContent=c; [...$("slots").children].forEach((s,i)=>s.classList.toggle("on",i<c));
+  const max=Math.max(...S.map(s=>costAt(s,1)));
+  [...S].sort((a,b)=>costAt(a,c)-costAt(b,c)).forEach((s,i)=>{const r=$("row-"+s.k); r.style.transform=`translateY(${i*56}px)`;
+    r.querySelector("i").style.width=(costAt(s,c)/max*100)+"%"; r.querySelector(".v b").textContent=perK(costAt(s,c)/1000);});
+  const R=S.find(s=>s.k==="router_cache_eagle"), G=S.find(s=>s.k==="always_large"), x=R.gpu/(G.api+G.gpu-R.api), win=costAt(R,c)<costAt(G,c);
+  const cr=$("cross");
+  cr.innerHTML=win?`<strong>Routing is cheaper now.</strong> ${perK(costAt(R,c)/1000)} vs ${perK(costAt(G,c)/1000)} per 1,000 answers, but ${Math.round(R.acc*100)}% right vs ${Math.round(G.acc*100)}%.`
+                  :`<strong>Always-large is cheaper.</strong> Routing breaks even once about ${x.toFixed(1)} requests share each GPU.`;
+}
+$("conc").oninput=e=>load(+e.target.value); load(1);
+
+// ---------- EAGLE race: plain decoding adds one token per step; EAGLE drafts 3, keeps some ----------
+let raceT=[];
+function race(){
+  raceT.forEach(clearInterval); raceT=[];
+  const N=120, a=29.86, b=56.50, t1=$("t1"), t2=$("t2"); t1.innerHTML=t2.innerHTML="";
+  const add=(el,cls)=>{const i=document.createElement("i"); if(cls) i.className=cls; el.appendChild(i); return i;};
+  let n1=0,n2=0; const t0=performance.now();
+  raceT.push(setInterval(()=>{ if(n1>=N) return; add(t1); n1++; $("r1v").textContent=n1>=N?a.toFixed(1)+" tok/s":n1+" tok";},1000/a*2));
+  raceT.push(setInterval(()=>{ if(n2>=N) return;
+    const drafts=[add(t2,"draft"),add(t2,"draft"),add(t2,"draft")];
+    setTimeout(()=>{ let keep=1+(Math.random()<.62)+(Math.random()<.35); // averages ~1.9 tokens per verify step
+      drafts.forEach((d,j)=>{ if(j<keep){d.className="";n2++;} else {d.className="rej";setTimeout(()=>d.remove(),500);} });
+      $("r2v").textContent=n2>=N?b.toFixed(1)+" tok/s":Math.min(n2,N)+" tok";},110);
+  },1000/a*2*1.0));
+}
+$("race").onclick=race;
+// final state on load: the moment EAGLE finishes 120 tokens, plain decoding has written 120 × 29.9/56.5
+(function(){const add=(el,n)=>{for(let j=0;j<n;j++){const i=document.createElement("i");i.style.animation="none";el.appendChild(i);}};
+  add($("t1"),Math.round(120*29.86/56.5)); add($("t2"),120); $("r1v").textContent="29.9 tok/s"; $("r2v").textContent="56.5 tok/s";})();
+
+// ---------- the baseline: four models writing a median answer, real time ----------
+const SPN={large:"Large on Groq",small:"Small on an L4","medium-eagle":"Medium + EAGLE",medium:"Medium"};
+const SPD=D.speed.map(m=>({...m,name:SPN[m.k]}));
+$("speed").innerHTML=SPD.map(m=>`<div class="srow" style="--c:${COL[m.k]}"><div class="lbl"><strong>${m.name}</strong><small>${+m.tps.toPrecision(3)} tokens/s</small></div><div class="strack"><i></i><em></em></div><b>0.0 s</b></div>`).join("");
+function speedRace(final){
+  const rows=[...$("speed").children], t0=performance.now(); final=final===true||reduce;
+  (function step(now){
+    const t=(now-t0)/1000; let all=true;
+    SPD.forEach((m,i)=>{const r=rows[i], n=Math.max(0,Math.min(m.tok,(t-m.ttft)*m.tps)), done=n>=m.tok, f=n/m.tok;
+      r.querySelector("i").style.width=f*100+"%"; r.querySelector("em").style.left=`calc(${f*100}% - 6px)`;
+      r.querySelector("b").textContent=done?(m.ttft+m.tok/m.tps).toFixed(1)+" s":Math.min(t,99).toFixed(1)+" s";
+      r.classList.toggle("fin",done); if(!done) all=false;});
+    if(!all&&!final) requestAnimationFrame(step);
+  })(final?t0+60000:t0);
+}
+$("race2").onclick=()=>speedRace(); speedRace(true);
+});
+</script>
+<script>
+(function(){
+  const c=document.getElementById("stars"), x=c.getContext("2d"), still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let w,h,stars=[]; const dpr=Math.min(2,devicePixelRatio||1);
+  function size(){ w=innerWidth; h=innerHeight; c.width=w*dpr; c.height=h*dpr; x.setTransform(dpr,0,0,dpr,0,0);
+    stars=Array.from({length:Math.round(w*h/5200)},()=>({x:Math.random()*w,y:Math.random()*h,r:Math.random()<.92?Math.random()*.9+.3:Math.random()*1.2+1,
+      v:Math.random()*.05+.01,p:Math.random()*6.28,s:Math.random()*.8+.4})); }
+  function draw(t){ x.clearRect(0,0,w,h);
+    for(const s of stars){ if(!still){ s.x-=s.v; if(s.x<-2) s.x=w+2; }
+      const a=still?.7:.45+.55*Math.abs(Math.sin(t/1000*s.s+s.p));
+      x.globalAlpha=a; x.fillStyle="#EDEFF2"; x.beginPath(); x.arc(s.x,s.y,s.r,0,6.283); x.fill(); }
+    x.globalAlpha=1; if(!still) requestAnimationFrame(draw); }
+  addEventListener("resize",size); size(); requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>
