@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -129,14 +130,14 @@ async def chat(req: ChatRequest):
     tier = req.tier_override or "unrouted"
     try:
         ns, ctx = namespace(req.user_id), context_hash(req.history)
-        cached = cache_check(req.text, ns, ctx)
+        cached = await asyncio.to_thread(cache_check, req.text, ns, ctx)
         if cached:
             tier = "cache"
             _trace(req, tier, True, started, cached, None)
             return _timed({"reply": cached, "model_used": "cache", "cache_hit": True}, started)
 
         messages = req.history + [{"role": "user", "content": req.text}]
-        tier = req.tier_override or pick_tier(messages)
+        tier = req.tier_override or await asyncio.to_thread(pick_tier, messages)
         return await _answer(req, messages, tier, ns, ctx, started)
     except Exception as e:
         _trace(req, tier, False, started, None, repr(e))
@@ -148,7 +149,7 @@ async def _answer(req, messages, model_choice, ns, ctx, started):
     if req.use_tools:
         kwargs["tools"] = await get_mcp_tools_as_openai_schema()
 
-    message = llm_create(**kwargs).choices[0].message
+    message = (await asyncio.to_thread(llm_create, **kwargs)).choices[0].message
     used_tools = False
     while message.tool_calls:
         used_tools = True
@@ -157,14 +158,14 @@ async def _answer(req, messages, model_choice, ns, ctx, started):
             args = json.loads(tool_call.function.arguments or "{}")
             result = await call_mcp_tool(tool_call.function.name, args)
             messages.append({"role": "tool", "tool_call_id": tool_call.id, "content": result})
-        message = llm_create(**kwargs).choices[0].message
+        message = (await asyncio.to_thread(llm_create, **kwargs)).choices[0].message
 
     if not message.content:
         _trace(req, model_choice, False, started, None, "model returned no content")
         return JSONResponse(status_code=502, content={"error": "model returned no content", "model_used": model_choice})
 
     if should_cache(used_tools, req.text):
-        cache_save(req.text, message.content, ns, ctx)
+        await asyncio.to_thread(cache_save, req.text, message.content, ns, ctx)
     _trace(req, model_choice, False, started, message.content, None)
     return _timed({"reply": message.content, "model_used": model_choice, "cache_hit": False}, started)
 

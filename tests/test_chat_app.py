@@ -116,3 +116,29 @@ def test_empty_model_content_returns_json_error(wired):
     r = client.post("/chat", json={"text": "hi", "use_tools": False})
     assert r.status_code == 502
     assert "error" in r.json()
+
+
+def test_concurrent_requests_overlap(monkeypatch):
+    """Blocking model calls must not serialize the event loop: 8 requests at 0.3 s each take ~0.3 s, not 2.4 s."""
+    import asyncio
+    import time
+
+    import httpx
+
+    monkeypatch.setattr(chat_app, "_router", types.SimpleNamespace(route=lambda messages: "small"))
+    monkeypatch.setattr(chat_app, "cache_check", lambda *a: None)
+    monkeypatch.setattr(chat_app, "cache_save", lambda *a: None)
+
+    def slow_llm(**kw):
+        time.sleep(0.3)
+        return types.SimpleNamespace(choices=[types.SimpleNamespace(message=_msg("ok"))])
+    monkeypatch.setattr(chat_app, "llm_create", slow_llm)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=chat_app.app), base_url="http://t") as c:
+            t0 = time.perf_counter()
+            rs = await asyncio.gather(*[c.post("/chat", json={"text": f"q{i}", "user_id": f"u{i}", "use_tools": False}) for i in range(8)])
+            return time.perf_counter() - t0, rs
+    took, rs = asyncio.run(go())
+    assert all(r.status_code == 200 for r in rs)
+    assert took < 1.2
