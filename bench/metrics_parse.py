@@ -91,6 +91,10 @@ def write_eagle_report(results_dir, unsupported_file="results/eagle_unsupported.
         rep["tok_s_without"] = _tok_s(without_f) if without_f.exists() else None
         if rep["tok_s_with"] and rep["tok_s_without"]:
             rep["speedup"] = rep["tok_s_with"] / rep["tok_s_without"]
+        for side, tier in (("with", "medium-eagle"), ("without", "medium")):
+            g = a / f"graded_{tier}.jsonl"
+            passes = [r["pass"] for r in map(json.loads, open(g))] if g.exists() else []
+            rep[f"accuracy_{side}"] = sum(passes) / len(passes) if passes else None
         for k in ("latency_s", "ttft_s"):
             rep[f"p50_{k}_with"] = _median(with_f, k)
             rep[f"p50_{k}_without"] = _median(without_f, k) if without_f.exists() else None

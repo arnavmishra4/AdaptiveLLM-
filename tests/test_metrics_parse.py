@@ -150,3 +150,12 @@ def test_eagle_report_has_speedup_and_latency(tmp_path):
     assert d["speedup"] == pytest.approx(70 / 40)
     assert d["p50_latency_s_with"] == 2.0 and d["p50_latency_s_without"] == 2.0
     assert d["p50_ttft_s_with"] == 1.0 and d["p50_ttft_s_without"] == 1.0
+
+
+def test_eagle_report_has_accuracy_from_grades(tmp_path):
+    _ans(tmp_path / "answers_medium.jsonl", "medium", 40)
+    _ans(tmp_path / "answers_medium-eagle.jsonl", "medium-eagle", 70)
+    (tmp_path / "graded_medium.jsonl").write_text("".join(json.dumps({"id": f"p{i}", "pass": i < 2}) + "\n" for i in range(4)))
+    (tmp_path / "graded_medium-eagle.jsonl").write_text("".join(json.dumps({"id": f"p{i}", "pass": i < 3}) + "\n" for i in range(4)))
+    d = mp.write_eagle_report(tmp_path, unsupported_file=tmp_path / "nope.txt")
+    assert d["accuracy_without"] == 0.5 and d["accuracy_with"] == 0.75
