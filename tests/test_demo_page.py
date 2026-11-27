@@ -81,6 +81,7 @@ def test_example_chip_replays_recorded(tmp_path):
     dom, log = run_page(tmp_path, 'pick(0); $("go").click();')
     assert "Uncaught" not in log
     assert len(re.findall(r'<article class="lane', dom)) == 4
+    assert "busy GPU: $" in dom or "same at any load" in dom
 
 
 EVENTS = [
@@ -144,6 +145,7 @@ def test_live_mode_uses_api(tmp_path):
     assert len(re.findall(r'<article class="lane', dom)) == 2
     assert "Medium + EAGLE" in dom and "Steel rails sing." in dom
     assert "$0.00123" in dom
+    assert "busy GPU: $0.00015" in dom  # self-hosted live lane: cost/8
     stamps = re.findall(r'class="verdict-stamp[^"]*">([^<]+)<', dom)
     assert stamps == ["Not graded live"] * 2
 
