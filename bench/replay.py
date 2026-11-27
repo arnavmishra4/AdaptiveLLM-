@@ -201,11 +201,26 @@ def main():
 
     router = TierRouter()
 
-    def qwen_embed(texts, _m=[]):
-        if not _m:
-            from sentence_transformers import SentenceTransformer
-            _m.append(SentenceTransformer("Qwen/Qwen3-Embedding-0.6B", device="cpu"))
-        return _m[0].encode(texts, normalize_embeddings=True)
+    import torch
+
+    def qwen_embed_on(device, cache=True):
+        m, seen = [], {}
+
+        def embed(texts):
+            if not m:
+                from sentence_transformers import SentenceTransformer
+                m.append(SentenceTransformer("Qwen/Qwen3-Embedding-0.6B", device=device))
+            if not cache:
+                return m[0].encode(texts, normalize_embeddings=True)
+            todo = [t for t in dict.fromkeys(texts) if t not in seen]
+            if todo:
+                seen.update(zip(todo, m[0].encode(todo, normalize_embeddings=True)))
+            return np.array([seen[t] for t in texts])
+        return embed
+
+    # bulk cache decisions on the Mac GPU, embedded once per prompt; the cache-lookup overhead is
+    # timed on CPU because the deployed semantic-cache container (Docker on a Mac) has no GPU
+    qwen_embed = qwen_embed_on("mps" if torch.backends.mps.is_available() else "cpu")
 
     def memo(fn):  # real routers run once per prompt, not once per replay
         seen = {}
@@ -222,7 +237,7 @@ def main():
             "route": {"prompted_v1": memo(lambda p: route_v1(build_text(p["messages"]))),
                       "prompted_3tier": memo(lambda p: route_prompted3(build_text(p["messages"]))),
                       "router": memo(lambda p: router.route(p["messages"]))}}
-    oh = measure_overheads(qwen_embed, router.route, route_v1, route_prompted3, prompts)
+    oh = measure_overheads(qwen_embed_on("cpu", cache=False), router.route, route_v1, route_prompted3, prompts)
     cache_oh, routing = oh["cache_overhead_s"], oh["routing_overhead_s"]
     out = Path(f"results/{a.date}")
     out.mkdir(parents=True, exist_ok=True)
