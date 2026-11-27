@@ -4,17 +4,20 @@ model_list:
       model: openai/Qwen/Qwen2.5-1.5B-Instruct
       api_base: os.environ/SMALL_URL
       api_key: os.environ/VLLM_API_KEY
+      extra_headers: {"Modal-Key": "os.environ/MODAL_KEY", "Modal-Secret": "os.environ/MODAL_SECRET"}
   - model_name: medium
     litellm_params:
       model: openai/Qwen/Qwen3-8B
       api_base: os.environ/MEDIUM_URL
       api_key: os.environ/VLLM_API_KEY
+      extra_headers: {"Modal-Key": "os.environ/MODAL_KEY", "Modal-Secret": "os.environ/MODAL_SECRET"}
       extra_body: {"chat_template_kwargs": {"enable_thinking": false}}
   - model_name: medium-eagle
     litellm_params:
       model: openai/Qwen/Qwen3-8B
       api_base: os.environ/MEDIUM_EAGLE_URL
       api_key: os.environ/VLLM_API_KEY
+      extra_headers: {"Modal-Key": "os.environ/MODAL_KEY", "Modal-Secret": "os.environ/MODAL_SECRET"}
       extra_body: {"chat_template_kwargs": {"enable_thinking": false}}
   - model_name: large
     litellm_params:

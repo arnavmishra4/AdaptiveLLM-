@@ -2,6 +2,7 @@
 
 Deploy:  modal deploy serving/modal_app.py
 Needs a Modal secret named `adaptivellm` holding HF_TOKEN and VLLM_API_KEY.
+Endpoints also require a Modal proxy auth token (Modal-Key / Modal-Secret headers).
 """
 import subprocess
 
@@ -45,21 +46,21 @@ def _serve(model: str, *extra: str, mem: str = "0.9") -> None:
 
 @app.function(**COMMON)
 @modal.concurrent(max_inputs=32)
-@modal.web_server(port=8000, startup_timeout=15 * 60)
+@modal.web_server(port=8000, startup_timeout=15 * 60, requires_proxy_auth=True)
 def small():
     _serve("Qwen/Qwen2.5-1.5B-Instruct")
 
 
 @app.function(**COMMON)
 @modal.concurrent(max_inputs=32)
-@modal.web_server(port=8000, startup_timeout=15 * 60)
+@modal.web_server(port=8000, startup_timeout=15 * 60, requires_proxy_auth=True)
 def medium():
     _serve("Qwen/Qwen3-8B")
 
 
 @app.function(**COMMON)
 @modal.concurrent(max_inputs=32)
-@modal.web_server(port=8000, startup_timeout=15 * 60)
+@modal.web_server(port=8000, startup_timeout=15 * 60, requires_proxy_auth=True)
 def medium_eagle():
     # The draft model adds ~1 GiB; at 0.9 only 0.14 GiB KV cache remains on a 24 GB GPU (< 0.58 GiB for 4096 tokens).
     _serve("Qwen/Qwen3-8B", "--speculative-config", f"'{EAGLE}'", mem="0.95")

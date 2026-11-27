@@ -204,3 +204,7 @@ Issues and pull requests are welcome. For changes that affect routing, cache beh
 ## License
 
 No license has been specified yet. Add one before distributing or accepting external contributions.
+
+## Demo
+
+A static results page plus a capped live API. Deploy steps and Modal proxy auth: [docs/demo-deploy.md](docs/demo-deploy.md).
