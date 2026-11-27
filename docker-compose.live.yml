@@ -1,0 +1,6 @@
+# Live latency run of the final strategy (router + cache + EAGLE-3): medium is served by the EAGLE-3 endpoint.
+# docker compose -f docker-compose.yml -f docker-compose.live.yml up -d
+services:
+  litellm-proxy:
+    environment:
+      - MEDIUM_URL=${MEDIUM_EAGLE_URL}
