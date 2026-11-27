@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+openai
+pydantic
+pyyaml
+joblib
+numpy
+scikit-learn
+sentence-transformers
