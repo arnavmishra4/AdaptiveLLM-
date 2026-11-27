@@ -205,3 +205,10 @@ def test_cli_refuses_stale_graded(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         replay.main()
     assert "graded" in str(e.value)
+
+
+def test_router_small_large_sends_medium_picks_to_large():
+    r = replay.replay("router_small_large", _data(), 1)
+    assert set(r["routing_share"]) == {"small", "large"}
+    assert r["routing_share"]["large"] == pytest.approx(0.6)  # ids 1,2,4,5,7,8 (cache off)
+    assert replay._tiers_used("router_small_large") == {"small", "large"}

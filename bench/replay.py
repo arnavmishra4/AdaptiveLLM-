@@ -12,7 +12,7 @@ from bench.cost import request_cost
 from bench.grade import grade_exact
 
 STRATEGIES = ["always_small", "always_medium", "always_large", "random", "prompted_v1", "prompted_3tier",
-              "router", "router_cache", "router_cache_eagle", "router_cache_v1default"]
+              "router", "router_cache", "router_cache_eagle", "router_cache_v1default", "router_small_large"]
 LATENCY_KIND = "computed"  # saved per-request latencies plus measured overheads, not a live run
 COLUMNS = ["strategy", "concurrency", "accuracy", "accuracy_lo", "accuracy_hi", "cost_per_1k", "cost_lo",
            "cost_hi", "p50_s", "p95_s", "latency_kind", "cache_hit_rate", "cache_false_hit_rate"]
@@ -49,6 +49,8 @@ def _choose(strategy, data, rng):
             t = data["route"]["router" if strategy.startswith("router") else strategy](p)
         if strategy == "router_cache_eagle" and t == "medium":
             t = "medium-eagle"
+        if strategy == "router_small_large" and t == "medium":  # spec 10.1 fix row: no self-hosted medium GPU
+            t = "large"
         tiers.append(t)
     return tiers
 
@@ -141,13 +143,16 @@ def measure_overheads(embed, route, route_v1, route_v3, prompts):
     router_oh = mean_s(lambda p: route(p["messages"]), prompts[:50])
     return {"cache_overhead_s": mean_s(lambda t: embed([t]), texts[:20]) + 0.002,  # + fixed Redis lookup allowance
             "routing_overhead_s": {"router": router_oh, "router_cache": router_oh, "router_cache_eagle": router_oh,
-                                   "router_cache_v1default": router_oh, "prompted_v1": mean_s(route_v1, texts[:20]),
+                                   "router_cache_v1default": router_oh,
+                                   "router_small_large": router_oh, "prompted_v1": mean_s(route_v1, texts[:20]),
                                    "prompted_3tier": mean_s(route_v3, texts[:20])}}
 
 
 def _tiers_used(strategy):
     if strategy.startswith("always_"):
         return {strategy[7:]}
+    if strategy == "router_small_large":
+        return {"small", "large"}
     return {"small", "medium-eagle", "large"} if strategy == "router_cache_eagle" else {"small", "medium", "large"}
 
 
