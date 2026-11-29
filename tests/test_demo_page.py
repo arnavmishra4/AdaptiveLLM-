@@ -64,7 +64,6 @@ def run_page(tmp_path, act="", api="", budget=8000, drop=()):
 def test_page_loads_without_errors(tmp_path):
     dom, log = run_page(tmp_path)
     assert "Uncaught" not in log
-    assert re.search(r'class="acc">\d+%', dom)  # matrix
     assert re.search(r'id="f-n"[^>]*>0*[1-9]\d*<', dom)  # hero board counted at least one prompt
     assert len(re.findall(r'id="ex">(.*?)</div>', dom, re.S)[0].split("<button")) - 1 == 8
     assert "Design mockup" not in dom
@@ -85,7 +84,6 @@ def test_example_chip_replays_recorded(tmp_path):
     assert "busy GPU" not in dom
     lanes = dom[dom.index('id="lanes"'):dom.index('id="score"')]
     assert "14 ms (benchmark)" in lanes
-    assert "simulated replay" in dom
 
 
 EVENTS = [

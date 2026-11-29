@@ -273,11 +273,11 @@ input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
 <canvas id="stars" aria-hidden="true"></canvas>
 <canvas id="dust" aria-hidden="true"></canvas>
 <div class="wrap">
-  <header class="top"><div class="brand">Arnav Mishra<span>case study: AdaptiveLLM</span></div><nav class="links"><a href="https://github.com/arnavmishra4/AdaptiveLLM">Code and results</a><a href="#hire">Work with me</a></nav></header>
+  <header class="top"><div class="brand">Arnav Mishra<span>case study: AdaptiveLLM</span></div><nav class="links"><a href="https://github.com/arnavmishra4/AdaptiveLLM-">Code</a><a href="#hire">Work with me</a></nav></header>
 
   <section class="hero">
     <h1>Which model should answer this?</h1>
-    <p class="lede">I built an LLM gateway that sends each prompt to the cheapest model it expects to get right, then measured whether that actually saves money. Below, the 200 benchmark prompts run through it, replayed from the real results.</p>
+    <p class="lede">A gateway that sends each prompt to the cheapest model likely to get it right. Below: 200 real benchmark prompts going through it.</p>
     <div class="board" aria-live="off">
       <div class="live">Replaying the test set</div>
       <span>Prompts routed</span><div class="flap" id="f-n"></div>
@@ -316,18 +316,9 @@ input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
     </div>
   </section>
 
-  <section class="sec" id="types">
-    <div class="sec-head"><h2>What each kind of task costs</h2></div>
-    <div class="sec-body"><p class="intro">The 200 prompts split by kind. Each tile shows how often the model got it right, the cost of 1,000 answers and the median time. The outlined tile is the cheapest model that's right at least 85% of the time.</p></div>
-    <div class="full">
-      <div class="mscroll" tabindex="0" aria-label="Accuracy, cost and time by task type"><div class="matrix" id="matrix"></div></div>
-      <p class="fine">Maths and exam questions are marked against the known answer. Open writing and code are judged by the large model against its own answer, so it scores 100% there by construction.</p>
-    </div>
-  </section>
-
   <section class="sec" id="loadsec">
     <div class="sec-head"><h2>When does routing pay off?</h2></div>
-    <div class="sec-body"><p class="intro">Groq bills the large model by the token. Our small and medium models run on a rented GPU billed by the second, busy or idle. One request at a time, the GPU mostly waits, so always-large is cheapest. Fill the GPU with more requests and the order changes.</p></div>
+    <div class="sec-body"><p class="intro">A hosted API bills per token; a rented GPU bills per second, busy or idle. Slide to share the GPU between more requests.</p></div>
     <div class="full load">
       <div class="gpu">
         <div class="gpu-top"><span>Requests sharing one L4 GPU</span><div class="flap" id="f-conc"></div></div>
@@ -343,7 +334,7 @@ input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
   <section class="sec" id="eaglesec">
     <div class="sec-head"><h2>Speculative decoding made the 8B model 1.9× faster</h2></div>
     <div class="sec-body">
-      <p class="intro">I added <a href="https://arxiv.org/abs/2503.01840">EAGLE-3</a> (Li et al., 2025), using an off-the-shelf draft head for Qwen3-8B on vLLM. The draft head guesses the next tokens and the 8B model checks them in one pass, keeping the ones it agrees with. Same GPU and same accuracy (63% vs 63%), measured on all 200 answers.</p>
+      <p class="intro"><a href="https://arxiv.org/abs/2503.01840">EAGLE-3</a> drafts the next tokens; the 8B model checks them in one pass. Same GPU, same accuracy.</p>
       <div class="race">
         <div class="rtrack" style="--c:var(--medium)"><div class="lbl"><strong>Qwen3-8B</strong><small>one token per step</small></div><div class="toks" id="t1"></div><b id="r1v">0</b></div>
         <div class="rtrack" style="--c:var(--eagle)"><div class="lbl"><strong>+ EAGLE-3</strong><small>drafts, then verifies</small></div><div class="toks" id="t2"></div><b id="r2v">0</b></div>
@@ -356,42 +347,15 @@ input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
   <section class="sec" id="groqsec">
     <div class="sec-head"><h2>The hosted option: gpt-oss-120b on Groq</h2></div>
     <div class="sec-body">
-      <p class="intro">Every strategy was measured against sending everything to a hosted 120B model. At low traffic it was the fastest, the most accurate and the cheapest. It has trade-offs: it runs on Groq's own LPU chips, the free tier caps tokens per day (my benchmark hit that cap), and every prompt leaves your servers. Below is a simulated replay of the four models writing a typical answer at their measured median speeds, in real time.</p>
+      <p class="intro">At low traffic it was the fastest, most accurate and cheapest option.</p>
       <div class="stats">
         <div><b>642</b><span>tokens a second</span></div>
         <div><b>0.47</b><span>seconds to first token</span></div>
         <div><b>90%</b><span>answered right, best of all four</span></div>
         <div><b>21×</b><span>the writing speed of my 8B on one L4</span></div>
       </div>
-      <div class="speed" id="speed"></div>
-      <div class="race-foot"><button class="ghost" id="race2">Run the race</button><span>A simulated replay, not live output: median answer length, first-token time and writing speed for each model across the 200 test prompts.</span></div>
-      <p class="fine">Groq serves the model on its own LPU chips. Ours run on a single rented L4 GPU, so this is the hosted option against a budget self-hosted one, not like for like.</p>
-    </div>
-  </section>
-
-  <section class="sec" id="advice">
-    <div class="sec-head"><h2>What I'd tell a team from these results</h2></div>
-    <div class="sec-body">
-      <div class="hair rules">
-        <div><h3>Low or bursty traffic: use a cheap hosted API</h3><p>One request at a time, Groq's 120B model cost $0.19 per 1,000 answers and was right 90% of the time. My GPUs cost 3× more, mostly paying for idle time.</p></div>
-        <div><h3>Busy GPUs: self-hosting and routing start to pay</h3><p>Routing broke even at about 6 requests sharing a GPU. Below that, the idle time costs more than the tokens you save.</p></div>
-        <div><h3>Self-hosting? Turn on speculative decoding</h3><p>EAGLE-3 speculative decoding made the 8B model 1.9× faster on the same GPU with the same accuracy. It took one serving setting and cost no accuracy.</p></div>
-        <div><h3>Route by task, not by size</h3><p>On maths, the 8B model beat the 120B (92% vs 85%). On open writing and code, the small models failed. A simple "pick by task type" rule chose the right model as often as my trained router (64% vs 60%).</p></div>
       </div>
-    </div>
-  </section>
-
-  <section class="sec" id="did">
-    <div class="sec-head"><h2>What I did</h2></div>
-    <div class="sec-body">
-      <ul class="hair did">
-        <li><strong>Built the gateway:</strong> vLLM on Modal GPUs, a Groq tier, LiteLLM in front, a 14 ms router and a semantic cache.</li>
-        <li><strong>Benchmarked it:</strong> 500 labelled prompts, 11 strategies, costs at real list prices, 95% confidence intervals.</li>
-        <li><strong>Caught a silent bug in my own results:</strong> some "large" answers had quietly fallen back to the medium model. I added per-call checks and re-ran everything.</li>
-        <li><strong>Reported what didn't work:</strong> the router lost to always-large at low load, and the cache had to be switched off.</li>
-      </ul>
-    </div>
-  </section>
+ </section>
 
   <section class="sec hire" id="hire">
     <div class="sec-head"><h2>Deciding whether to self-host?</h2></div>
@@ -401,11 +365,7 @@ input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
     </div>
   </section>
 
-  <section class="notes">
-    <div><h3>Recorded or live</h3><p>Recorded mode replays saved benchmark answers at their measured speed. Live mode runs your prompt on the router's pick and on the large model; the first live run waits about a minute for a GPU to start.</p></div>
-    <div><h3>How cost is counted</h3><p>GPU answers: seconds on an L4 at Modal's price. Large: tokens at Groq's list price for gpt-oss-120b. Both come from bench/prices.yaml.</p></div>
-    <div><h3>The cache is off</h3><p>No similarity setting kept wrong cached answers under 1% on paraphrase data, so only near-identical prompts would reuse an answer. The demo doesn't use it.</p></div>
-  </section>
+  
 </div>
 
 <script src="config.js"></script>
@@ -695,24 +655,6 @@ function score(e,shown,pickK){
   setTimeout(()=>b.querySelectorAll("i[data-w]").forEach(i=>i.style.width=Math.max(1.5,i.dataset.w)+"%"),40);
 }
 
-// ---------- task-type matrix ----------
-const cols=[...TIERS,{k:"router",name:"Router + EAGLE",model:"what AdaptiveLLM sends",c:"var(--chalk)"}];
-const kinds={gsm8k:["Maths","GSM8K word problems"],mmlu:["Exam questions","MMLU multiple choice"],open:["Open writing","explain, describe, advise"],code:["Code","short programming tasks"]};
-(function(){
-  let h=`<div></div>`+cols.map(c=>`<div class="h" style="color:${c.c}">${c.name}<small>${c.model}</small></div>`).join("");
-  for(const [src,row] of Object.entries(BYTYPE)){
-    const cells=cols.map(c=>c.k==="router"?row.router:row.tiers[c.k]);
-    const ok=cells.map((v,i)=>[v,i]).filter(([v,i])=>v.acc>=.85&&cols[i].k!=="router");
-    const best=ok.length?ok.sort((a,b)=>a[0].cost_per_1k-b[0].cost_per_1k)[0][1]:-1;
-    h+=`<div class="rt">${kinds[src][0]}<small>${row.n} prompts</small></div>`;
-    cells.forEach((v,i)=>{const c=cols[i]; let ex="";
-      if(c.k==="router"){const sh=row.router_share, ts=["small","medium-eagle","large"];
-        ex=`<div class="share">${ts.map(t=>`<i style="background:${COL[t]};width:${(sh[t]||0)*100}%"></i>`).join("")}</div><div class="meta">sent ${ts.filter(t=>sh[t]).map(t=>Math.round(sh[t]*100)+"% "+(t==="medium-eagle"?"medium":t)).join(", ")}</div>`;}
-      h+=`<div class="cell ${i===best?"best":""}" style="--c:${c.c}"><div class="acc">${Math.round(v.acc*100)}%</div><div class="meta"><span>${perK(v.cost_per_1k/1000)} per 1,000</span><span>${v.p50_s.toFixed(1)} s median</span></div>${ex}${i===best?`<div class="mark">cheapest at 85%+</div>`:""}<div class="fill" style="width:${v.acc*100}%"></div></div>`;});
-  }
-  $("matrix").innerHTML=h;
-})();
-
 // ---------- load slider ----------
 const NAMES={always_large:["Always large","Groq, billed by the token"],always_small:["Always small","1.5B on the GPU"],always_medium:["Always medium","8B on the GPU"],router_cache_eagle:["Router + EAGLE","the AdaptiveLLM default"],router_small_large:["Router, small or large","skips the medium GPU"]};
 const LC={always_large:"var(--large)",always_small:"var(--small)",always_medium:"var(--medium)",router_cache_eagle:"var(--eagle)",router_small_large:"var(--chalk)"};
@@ -808,22 +750,6 @@ addEventListener("resize",()=>{ sizePanels(); drawPanels(performance.now()); });
   new IntersectionObserver(es=>es.forEach(en=>{ panelVisible=en.isIntersecting;
     if(panelVisible&&!reduce){ cancelAnimationFrame(panelRaf); panelRaf=requestAnimationFrame(panelLoop); if(first){ first=false; race(); } } }),{threshold:.3}).observe(sec); })();
 
-// ---------- the baseline: four models writing a median answer, real time ----------
-const SPN={large:"Large on Groq",small:"Small on an L4","medium-eagle":"Medium + EAGLE",medium:"Medium"};
-const SPD=D.speed.map(m=>({...m,name:SPN[m.k]}));
-$("speed").innerHTML=SPD.map(m=>`<div class="srow" style="--c:${COL[m.k]}"><div class="lbl"><strong>${m.name}</strong><small>${+m.tps.toPrecision(3)} tokens/s</small></div><div class="strack"><i></i><em></em></div><b>0.0 s</b></div>`).join("");
-function speedRace(final){
-  const rows=[...$("speed").children], t0=performance.now(); final=final===true||reduce;
-  (function step(now){
-    const t=(now-t0)/1000; let all=true;
-    SPD.forEach((m,i)=>{const r=rows[i], n=Math.max(0,Math.min(m.tok,(t-m.ttft)*m.tps)), done=n>=m.tok, f=n/m.tok;
-      r.querySelector("i").style.width=f*100+"%"; r.querySelector("em").style.left=`calc(${f*100}% - 6px)`;
-      r.querySelector("b").textContent=done?(m.ttft+m.tok/m.tps).toFixed(1)+" s":Math.min(t,99).toFixed(1)+" s";
-      r.classList.toggle("fin",done); if(!done) all=false;});
-    if(!all&&!final) requestAnimationFrame(step);
-  })(final?t0+60000:t0);
-}
-$("race2").onclick=()=>speedRace(); speedRace(true);
 window.wireGlow&&wireGlow();
 }).catch(err=>{console.error(err);
   document.querySelector(".ask-wrap").insertAdjacentHTML("beforebegin",`<p class="note" role="alert">Couldn't load the benchmark data. Try reloading the page.</p>`);});
