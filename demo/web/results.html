@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Results · AdaptiveLLM</title>
+<meta name="description" content="Accuracy and cost for 11 model-routing strategies on 200 prompts, with 95% intervals.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<canvas id="stars" aria-hidden="true"></canvas>
+<canvas id="dust" aria-hidden="true"></canvas>
+<div class="wrap">
+ <header class="top"><a class="brand" href="index.html">Arnav Mishra<span>AdaptiveLLM</span></a>
+ <nav class="links" aria-label="Pages"><a data-page="index" href="index.html">Overview</a><a data-page="results" href="results.html">Results</a><a data-page="speed" href="speed.html">Speed</a><a data-page="built" href="built.html">How it's built</a><a data-page="work" href="work.html">Work with me</a></nav></header>
+<main>
+ <section class="phead">
+  <span class="kicker">Results</span>
+  <h1>Every strategy, measured on the same 200 prompts</h1>
+  <p class="lede">Accuracy and cost for 11 ways of choosing a model, with 95% confidence intervals. The short version: at low traffic, sending everything to one hosted model won. Routing only gets close when the GPU is busy.</p>
+ </section>
+ <section class="sec" id="strategies">
+  <div class="sec-head"><h2>All 11 strategies</h2><p class="intro">Bars show the 95% interval; the tick is the measured value. Latency is computed from per-request timings, not a live load test.</p></div>
+  <div class="full"><div class="strat" id="table"></div>
+  <p class="fine">"est. at 8 concurrent" divides the GPU cost by 8 requests sharing it: a lower-bound estimate, not a measurement. Large-model costs are Groq's list price. GPU costs are an L4 at Modal's price.</p></div>
+ </section>
+
+ <section class="sec" id="types">
+    <div class="sec-head"><h2>What each kind of task costs</h2></div>
+    <div class="sec-body"><p class="intro">The 200 prompts split by kind. Each tile shows how often the model got it right, the cost of 1,000 answers and the median time. The outlined tile is the cheapest model that's right at least 85% of the time.</p></div>
+    <div class="full">
+      <div class="mscroll" tabindex="0" aria-label="Accuracy, cost and time by task type"><div class="matrix" id="matrix"></div></div>
+      <p class="fine">Maths and exam questions are marked against the known answer. Open writing and code are judged by the large model against its own answer, so it scores 100% there by construction.</p>
+    </div>
+  </section>
+
+ <section class="sec" id="loadsec">
+    <div class="sec-head"><h2>When does routing pay off?</h2></div>
+    <div class="sec-body"><p class="intro">Groq bills the large model by the token. Our small and medium models run on a rented GPU billed by the second, busy or idle. One request at a time, the GPU mostly waits, so always-large is cheapest. Fill the GPU with more requests and the order changes.</p></div>
+    <div class="full load">
+      <div class="gpu">
+        <div class="gpu-top"><span>Requests sharing one L4 GPU</span><div class="flap" id="f-conc"></div></div>
+        <div class="slots" id="slots"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <input type="range" id="conc" min="1" max="8" step="1" value="8" aria-label="Requests sharing a GPU">
+        <div class="ticks"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span></div>
+        <div class="cross" id="cross"></div>
+      </div>
+      <div><div class="rank" id="rank"></div></div>
+    </div>
+  </section>
+
+ <section class="sec" id="advice">
+    <div class="sec-head"><h2>What I'd tell a team from these results</h2></div>
+    <div class="sec-body">
+      <div class="hair rules">
+        <div><h3>Low or bursty traffic: use a cheap hosted API</h3><p>One request at a time, Groq's 120B model cost $0.19 per 1,000 answers and was right 90% of the time. My GPUs cost 3× more, mostly paying for idle time.</p></div>
+        <div><h3>Busy GPUs: self-hosting and routing start to pay</h3><p>Routing broke even at about 6 requests sharing a GPU. Below that, the idle time costs more than the tokens you save.</p></div>
+        <div><h3>Self-hosting? Turn on speculative decoding</h3><p>EAGLE-3 speculative decoding made the 8B model 1.9× faster on the same GPU with the same accuracy. It took one serving setting and cost no accuracy.</p></div>
+        <div><h3>Route by task, not by size</h3><p>On maths, the 8B model beat the 120B (92% vs 85%). On open writing and code, the small models failed. A simple "pick by task type" rule chose the right model as often as my trained router (64% vs 60%).</p></div>
+      </div>
+    </div>
+  </section>
+ <section class="sec" id="counting">
+  <div class="sec-head"><h2>How it was counted</h2></div>
+  <div class="sec-body"><div class="hair rules">
+   <div><h3>Grading</h3><p>Maths and exam questions are marked against the known answer. Open writing and code are judged by the large model against its own answer, so it passes those by construction.</p></div>
+   <div><h3>Cost</h3><p>GPU answers: seconds on an L4 at Modal's price. Large: tokens at Groq's list price for gpt-oss-120b. Failed requests count as wrong and still cost.</p></div>
+   <div><h3>Intervals</h3><p>Accuracy uses Wilson 95% intervals; cost uses a bootstrap. 200 test prompts, so intervals are wide.</p></div>
+   <div><h3>The cache is off</h3><p>No similarity setting kept wrong cached answers under 1%, so the cache adds nothing here.</p></div>
+  </div></div>
+ </section>
+
+</main>
+ <footer class="page-foot"><span>Built and measured by Arnav Mishra. Results from the 2026-11-27 run. <a href="https://github.com/arnavmishra4/AdaptiveLLM-">Code on GitHub</a> · <a href="https://neuro-sight-gamma.vercel.app">Also: NeuroSight</a></span><a class="nextp" href="speed.html">Speed →</a></footer>
+</div>
+<script src="core.js"></script>
+<script src="table.js"></script>
+<script src="matrix.js"></script>
+<script src="load.js"></script>
+<script src="fx.js"></script>
+</body>
+</html>

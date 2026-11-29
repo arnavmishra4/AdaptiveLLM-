@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speed · AdaptiveLLM</title>
+<meta name="description" content="EAGLE-3 speculative decoding made a self-hosted 8B model 1.89× faster; Groq's 120B wrote 21× faster still.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<canvas id="stars" aria-hidden="true"></canvas>
+<canvas id="dust" aria-hidden="true"></canvas>
+<div class="wrap">
+ <header class="top"><a class="brand" href="index.html">Arnav Mishra<span>AdaptiveLLM</span></a>
+ <nav class="links" aria-label="Pages"><a data-page="index" href="index.html">Overview</a><a data-page="results" href="results.html">Results</a><a data-page="speed" href="speed.html">Speed</a><a data-page="built" href="built.html">How it's built</a><a data-page="work" href="work.html">Work with me</a></nav></header>
+<main>
+ <section class="phead">
+  <span class="kicker">Speed</span>
+  <h1>Two ways to answer faster</h1>
+  <p class="lede">Make your own model write faster with speculative decoding, or hand the work to a hosted model built for speed. Both measured on the same 200 prompts.</p>
+ </section>
+
+ <section class="sec" id="eaglesec">
+    <div class="sec-head"><h2>Speculative decoding made the 8B model 1.9× faster</h2></div>
+    <div class="sec-body">
+      <p class="intro">I added <a href="https://arxiv.org/abs/2503.01840">EAGLE-3</a> (Li et al., 2025), using an off-the-shelf draft head for Qwen3-8B on vLLM. The draft head guesses the next tokens and the 8B model checks them in one pass, keeping the ones it agrees with. Same GPU and same accuracy (63% vs 63%), measured on all 200 answers.</p>
+      <div class="race">
+        <div class="rtrack" style="--c:var(--medium)"><div class="lbl"><strong>Qwen3-8B</strong><small>one token per step</small></div><div class="toks" id="t1"></div><b id="r1v">0</b></div>
+        <div class="rtrack" style="--c:var(--eagle)"><div class="lbl"><strong>+ EAGLE-3</strong><small>drafts, then verifies</small></div><div class="toks" id="t2"></div><b id="r2v">0</b></div>
+        <div class="race-foot"><button class="ghost" id="race">Run the race</button><span>Shown at 40% speed. 29.9 vs 56.5 tokens a second, <b id="r2s">31% of drafts accepted</b>, as measured.</span>
+          <div class="legend"><span><i style="background:var(--eagle)"></i>kept</span><span><i style="outline:1px dashed var(--eagle);outline-offset:-1px"></i>drafted</span><span><i style="background:#E8705F"></i>rejected</span></div></div>
+      </div>
+    </div>
+  </section>
+
+ <section class="sec" id="groqsec">
+    <div class="sec-head"><h2>The hosted option: gpt-oss-120b on Groq</h2></div>
+    <div class="sec-body">
+      <p class="intro">Every strategy was measured against sending everything to a hosted 120B model. At low traffic it was the fastest, the most accurate and the cheapest. It has trade-offs: it runs on Groq's own LPU chips, the free tier caps tokens per day (my benchmark hit that cap), and every prompt leaves your servers. Below is a simulated replay of the four models writing a typical answer at their measured median speeds, in real time.</p>
+      <div class="stats">
+        <div><b>642</b><span>tokens a second</span></div>
+        <div><b>0.47</b><span>seconds to first token</span></div>
+        <div><b>90%</b><span>answered right, best of all four</span></div>
+        <div><b>21×</b><span>the writing speed of my 8B on one L4</span></div>
+      </div>
+      <div class="speed" id="speed"></div>
+      <div class="race-foot"><button class="ghost" id="race2">Run the race</button><span>A simulated replay, not live output: median answer length, first-token time and writing speed for each model across the 200 test prompts.</span></div>
+      <p class="fine">Groq serves the model on its own LPU chips. Ours run on a single rented L4 GPU, so this is the hosted option against a budget self-hosted one, not like for like.</p>
+    </div>
+  </section>
+</main>
+ <footer class="page-foot"><span>Built and measured by Arnav Mishra. Results from the 2026-11-27 run. <a href="https://github.com/arnavmishra4/AdaptiveLLM-">Code on GitHub</a> · <a href="https://neuro-sight-gamma.vercel.app">Also: NeuroSight</a></span><a class="nextp" href="built.html">How it's built →</a></footer>
+</div>
+<script src="core.js"></script>
+<script src="eagle.js"></script>
+<script src="groq.js"></script>
+<script src="fx.js"></script>
+</body>
+</html>

@@ -38,23 +38,23 @@ def _serve(handler):
     return srv
 
 
-def run_page(tmp_path, act="", api="", budget=8000, drop=()):
+def run_page(tmp_path, act="", api="", budget=8000, drop=(), page="index.html"):
     site = tmp_path / "site"
     shutil.copytree(WEB, site, ignore=shutil.ignore_patterns("vercel.json"))
     for name in drop:
         (site / name).unlink()
-    html = (site / "index.html").read_text()
+    html = (site / page).read_text()
     html = html.replace("<head>", "<head>" + SHIM, 1)
     if act:
         html = html.replace("</body>", (ACT % act) + "</body>", 1)
-    (site / "index.html").write_text(html)
+    (site / page).write_text(html)
     (site / "config.js").write_text(f"window.DEMO_API = {json.dumps(api)};\n")
     srv = _serve(functools.partial(_Quiet, directory=str(site)))
     try:
         p = subprocess.run(
             [CHROME, "--headless=new", "--disable-gpu", "--no-first-run", f"--user-data-dir={tmp_path / 'prof'}",
              "--window-size=1280,900", f"--virtual-time-budget={budget}", "--enable-logging=stderr", "--v=1",
-             "--dump-dom", f"http://127.0.0.1:{srv.server_address[1]}/index.html"],
+             "--dump-dom", f"http://127.0.0.1:{srv.server_address[1]}/{page}"],
             capture_output=True, text=True, timeout=90)
     finally:
         srv.shutdown()
@@ -228,3 +228,34 @@ def test_live_numbers_sent_as_strings(tmp_path):
     assert "Uncaught" not in log
     lanes = dom[dom.index('id="lanes"'):dom.index('id="score"')]
     assert "$0.00123" in lanes and "3.2s" in lanes and "stream ended" not in lanes
+
+
+def test_results_page_renders_all_strategies(tmp_path):
+    dom, log = run_page(tmp_path, page="results.html")
+    assert "Uncaught" not in log
+    rows = re.findall(r'<div class="trow(?! thead)', dom)
+    assert len(rows) == 11  # every strategy in summary.csv
+    assert re.search(r'class="acc">\d+%', dom)  # task-type matrix
+    assert dom.count('class="row') >= 5  # load-slider ranking
+    assert 'aria-current="page"' in dom and 'data-page="results" href="results.html" aria-current' in dom
+
+
+def test_speed_page_renders_both_races(tmp_path):
+    dom, log = run_page(tmp_path, page="speed.html")
+    assert "Uncaught" not in log
+    assert "<canvas" in dom.split('id="t1"')[1][:200]  # EAGLE pixel panel
+    assert len(re.findall(r'class="srow', dom)) == 4  # four models in the speed race
+    assert "simulated replay" in dom
+
+
+def test_static_pages_load_cleanly(tmp_path):
+    for page in ("built.html", "work.html"):
+        dom, log = run_page(tmp_path / page, page=page)
+        assert "Uncaught" not in log, page
+        assert f'data-page="{page[:-5]}" href="{page}" aria-current="page"' in dom, page
+
+
+def test_results_page_missing_data_shows_message(tmp_path):
+    dom, log = run_page(tmp_path, page="results.html", drop=["demo.json"])
+    assert "Uncaught" not in log
+    assert "Couldn't load the benchmark data" in dom

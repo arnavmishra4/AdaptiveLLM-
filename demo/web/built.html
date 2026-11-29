@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How it's built · AdaptiveLLM</title>
+<meta name="description" content="Architecture of the AdaptiveLLM gateway, the silent-fallback bug found in its own benchmark, and why the cache is off.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<canvas id="stars" aria-hidden="true"></canvas>
+<canvas id="dust" aria-hidden="true"></canvas>
+<div class="wrap">
+ <header class="top"><a class="brand" href="index.html">Arnav Mishra<span>AdaptiveLLM</span></a>
+ <nav class="links" aria-label="Pages"><a data-page="index" href="index.html">Overview</a><a data-page="results" href="results.html">Results</a><a data-page="speed" href="speed.html">Speed</a><a data-page="built" href="built.html">How it's built</a><a data-page="work" href="work.html">Work with me</a></nav></header>
+<main>
+ <section class="phead">
+  <span class="kicker">How it's built</span>
+  <h1>One endpoint, four models, one honest benchmark</h1>
+  <p class="lede">Your app calls one URL. The gateway checks a cache, asks a small classifier which model to use, and sends the request through LiteLLM to a self-hosted GPU or to Groq.</p>
+ </section>
+
+ <section class="sec" id="arch">
+  <div class="sec-head"><h2>The path of a request</h2></div>
+  <div class="full">
+  <svg class="arch" viewBox="0 0 1180 400" role="img" aria-label="Request path: your app to the gateway (cache, router) to LiteLLM, then to three self-hosted models on Modal or gpt-oss-120b on Groq">
+   <path class="wire" d="M150 200 H230"/><path class="wire" d="M560 200 H640"/>
+   <path class="wire" d="M820 200 C 860 200, 860 60, 900 60"/><path class="wire" d="M820 200 C 860 200, 860 160, 900 160"/>
+   <path class="wire" d="M820 200 C 860 200, 860 260, 900 260"/><path class="wire" d="M820 200 C 860 200, 860 350, 900 350"/>
+   <rect class="box" x="10" y="160" width="140" height="80" rx="6"/><text x="80" y="196" text-anchor="middle">Your app</text><text class="sub" x="80" y="218" text-anchor="middle">POST /chat</text>
+   <rect class="box hot" x="230" y="90" width="330" height="220" rx="8"/><text class="h" x="250" y="124">Gateway</text><text class="sub" x="250" y="144">FastAPI</text>
+   <rect class="box" x="250" y="162" width="140" height="120" rx="6"/><text x="320" y="200" text-anchor="middle">Semantic cache</text><text class="sub" x="320" y="222" text-anchor="middle">Redis vectors</text><text class="sub" x="320" y="242" text-anchor="middle">switched off</text>
+   <rect class="box" x="402" y="162" width="140" height="120" rx="6"/><text x="472" y="200" text-anchor="middle">Router</text><text class="sub" x="472" y="222" text-anchor="middle">bge-small + classifier</text><text class="sub" x="472" y="242" text-anchor="middle">14 ms on CPU</text>
+   <rect class="box hot" x="640" y="160" width="180" height="80" rx="6"/><text x="730" y="196" text-anchor="middle">LiteLLM</text><text class="sub" x="730" y="218" text-anchor="middle">one API for all models</text>
+   <rect class="box" x="900" y="30" width="270" height="62" rx="6" style="stroke:var(--small)"/><text x="916" y="56">Small: Qwen2.5-1.5B</text><text class="sub" x="916" y="76">vLLM on a Modal L4, scales to zero</text>
+   <rect class="box" x="900" y="130" width="270" height="62" rx="6" style="stroke:var(--medium)"/><text x="916" y="156">Medium: Qwen3-8B</text><text class="sub" x="916" y="176">vLLM on a Modal L4</text>
+   <rect class="box" x="900" y="230" width="270" height="62" rx="6" style="stroke:var(--eagle)"/><text x="916" y="256">Medium + EAGLE-3</text><text class="sub" x="916" y="276">same model, draft head, 1.89× faster</text>
+   <rect class="box" x="900" y="320" width="270" height="62" rx="6" style="stroke:var(--large)"/><text x="916" y="346">Large: gpt-oss-120b</text><text class="sub" x="916" y="366">Groq API, billed per token</text>
+  </svg>
+  <div class="chipset"><span>vLLM</span><span>EAGLE-3</span><span>Modal serverless GPUs</span><span>LiteLLM</span><span>Groq</span><span>Redis vector search</span><span>FastAPI</span><span>scikit-learn</span><span>sentence-transformers</span><span>Docker Compose</span><span>Prometheus / Grafana</span></div>
+  </div>
+ </section>
+
+ <section class="sec" id="inside">
+  <div class="sec-head"><h2>What's inside</h2></div>
+  <div class="sec-body"><div class="hair rules">
+   <div><h3>Router</h3><p>Embeds the first ~96 tokens with bge-small and runs a 3-class classifier: 14 ms on CPU, against 227–405 ms for asking an LLM to choose.</p></div>
+   <div><h3>Self-hosted models</h3><p>Qwen 1.5B and 8B on vLLM, on Modal GPUs that scale to zero. Every endpoint needs a key and proxy auth, after an open one burned through the GPU credit.</p></div>
+   <div><h3>Hosted model</h3><p>gpt-oss-120b on Groq behind the same LiteLLM gateway, so switching models is a config change.</p></div>
+   <div><h3>Benchmark harness</h3><p>Answers, grading, labels, router training and a replay of 11 strategies, with 197 automated tests that run without a GPU or keys.</p></div>
+  </div></div>
+ </section>
+
+ <section class="sec" id="incident">
+  <div class="sec-head"><h2>The bug I caught in my own results</h2><p class="intro">The first results looked fine. They weren't.</p></div>
+  <div class="sec-body">
+   <div class="bignum"><div><b>169/200</b><span>large-model rows flagged</span></div><div><b>137</b><span>byte-identical to the medium model</span></div></div>
+   <ol class="story">
+    <li style="--c:var(--medium)"><h3>Noticed</h3>The "large" answers were writing at about <b>30 tokens a second</b>: the medium model's speed. Groq runs at roughly 480–650.</li>
+    <li style="--c:var(--large)"><h3>Found</h3>Groq's free tier rate-limited the run, and LiteLLM <b>silently fell back</b> to the medium model. Nothing recorded which model really answered, and the grader had the same problem.</li>
+    <li style="--c:var(--small)"><h3>Fixed</h3>Every benchmark and grading call now <b>checks which model served it</b> and refuses fallbacks. I withdrew the first results, re-ran all 200 prompts and re-graded everything.</li>
+   </ol>
+  </div>
+ </section>
+
+ <section class="sec" id="cache">
+  <div class="sec-head"><h2>The cache that got switched off</h2></div>
+  <div class="sec-body">
+   <div class="bignum"><div><b>29.4%</b><span>wrong cache hits at the old setting (QQP)</span></div><div><b>53.7%</b><span>on PAWS, a set built to trick it</span></div></div>
+   <p class="intro">A semantic cache reuses an answer when a new prompt looks like an old one. At the original setting it reused the wrong answer almost a third of the time. No setting got that under 1% while still hitting often enough to matter, so it ships switched off. Embedding similarity can't tell a paraphrase from a near-miss.</p>
+  </div>
+ </section>
+
+</main>
+ <footer class="page-foot"><span>Built and measured by Arnav Mishra. Results from the 2026-11-27 run. <a href="https://github.com/arnavmishra4/AdaptiveLLM-">Code on GitHub</a> · <a href="https://neuro-sight-gamma.vercel.app">Also: NeuroSight</a></span><a class="nextp" href="work.html">Work with me →</a></footer>
+</div>
+<script src="core.js"></script>
+<script src="fx.js"></script>
+</body>
+</html>
