@@ -111,13 +111,19 @@ def build(results_dir, data_path, prices, router, date=None, summary=None):
         share = {t: sum(_serve(pick[i]) == t for i in ids) / len(ids) for t in ("small", "medium-eagle", "large")}
         bytype[src] = {"n": len(ids), "tiers": tiers, "router": stats(lambda i: _serve(pick[i])), "router_share": share}
 
-    load = {}
+    load, table = {}, []
     if summary:
         with open(summary) as f:
             rows = {(r["strategy"], int(r["concurrency"])): r for r in csv.DictReader(f)}
         for s in STRATEGIES:
             load[s] = {"acc": float(rows[s, 1]["accuracy"]), "c1": float(rows[s, 1]["cost_per_1k"]),
                        "c8": float(rows[s, 8]["cost_per_1k"])}
+        for (s, c), r in rows.items():  # every strategy, in file order, with its 95% intervals
+            if c == 1:
+                f = lambda k, r=r: float(r[k])
+                table.append({"s": s, "acc": f("accuracy"), "acc_lo": f("accuracy_lo"), "acc_hi": f("accuracy_hi"),
+                              "c1": f("cost_per_1k"), "c1_lo": f("cost_lo"), "c1_hi": f("cost_hi"),
+                              "c8": float(rows[s, 8]["cost_per_1k"]), "p50": f("p50_s"), "p95": f("p95_s")})
 
     speed = []
     for t in ["large", "small", "medium-eagle", "medium"]:
@@ -125,7 +131,7 @@ def build(results_dir, data_path, prices, router, date=None, summary=None):
         med = lambda k: st.median(r[k] for r in ok if r.get(k) is not None)  # decode_tok_s is None on some rows
         speed.append({"k": t, "tok": med("completion_tokens"), "tps": med("decode_tok_s"), "ttft": med("ttft_s")})
 
-    return {"stream": stream, "examples": examples, "bytype": bytype, "load": load, "speed": speed,
+    return {"stream": stream, "examples": examples, "bytype": bytype, "load": load, "table": table, "speed": speed,
             "meta": {"date": date, "n": len(prompts)}}
 
 

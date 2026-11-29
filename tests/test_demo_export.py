@@ -80,3 +80,18 @@ def test_refuses_rows_without_served_model(fx):
 def test_no_secrets_in_output(fx):
     s = json.dumps(run(fx))
     assert not any(x in s for x in ("gsk_", "sk-", "Bearer"))
+
+
+def test_table_carries_every_summary_row_with_intervals(fx, tmp_path):
+    cols = "strategy,concurrency,accuracy,accuracy_lo,accuracy_hi,cost_per_1k,cost_lo,cost_hi,p50_s,p95_s"
+    lines = [cols]
+    for i, s in enumerate(["always_large", "always_small", "always_medium", "router_cache_eagle", "router_small_large", "random"]):
+        for c in (1, 8):
+            lines.append(f"{s},{c},0.{50 + i},0.{40 + i},0.{60 + i},{1 + i}.5,{1 + i}.25,{1 + i}.75,{i}.5,{i}.9")
+    summ = tmp_path / "summary.csv"
+    summ.write_text("\n".join(lines))
+    out = build(fx, fx / "data.jsonl", PRICES, FakeRouter(), date="2026-11-27", summary=summ)
+    rows = {r["s"]: r for r in out["table"]}
+    assert len(rows) == 6  # every strategy in the file, not just the load-slider five
+    assert rows["random"] == {"s": "random", "acc": 0.55, "acc_lo": 0.45, "acc_hi": 0.65,
+                              "c1": 6.5, "c1_lo": 6.25, "c1_hi": 6.75, "c8": 6.5, "p50": 5.5, "p95": 5.9}
