@@ -316,7 +316,20 @@ input[type=range]{width:100%;accent-color:var(--ink);margin:8px 0 4px}
     </div>
   </section>
 
-  <section class="sec" id="loadsec">
+  <section class="sec" id="inside">
+ <div class="sec-head"><h2>What's inside</h2></div>
+ <div class="sec-body">
+ <ul class="hair did">
+ <li><strong>Router:</strong> a small CPU classifier picks the model in 14 ms.</li>
+ <li><strong>Self-hosted models:</strong> Qwen 1.5B and 8B on vLLM, on Modal serverless GPUs, sped up with EAGLE-3.</li>
+ <li><strong>Hosted model:</strong> gpt-oss-120b on Groq, all behind one LiteLLM gateway.</li>
+ <li><strong>Semantic cache:</strong> built and tuned, then switched off: it couldn't avoid serving wrong answers.</li>
+ <li><strong>Benchmark:</strong> 200 test prompts, 11 strategies, 95% confidence intervals, 197 tests.</li>
+ </ul>
+ </div>
+ </section>
+
+ <section class="sec" id="loadsec">
     <div class="sec-head"><h2>When does routing pay off?</h2></div>
     <div class="sec-body"><p class="intro">A hosted API bills per token; a rented GPU bills per second, busy or idle. Slide to share the GPU between more requests.</p></div>
     <div class="full load">
