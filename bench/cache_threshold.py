@@ -30,7 +30,7 @@ def _load(name, n, seed):
     else:
         try:
             ds = load_dataset("nyu-mll/glue", "qqp", split="validation")
-        except Exception:  # ponytail: older id fallback
+        except Exception:  # older id fallback
             ds = load_dataset("glue", "qqp", split="validation")
         a, b = "question1", "question2"
     ds = ds.shuffle(seed=seed).select(range(n))

@@ -4,7 +4,7 @@ import re
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SKIP_DIRS = {".git", ".venv", ".superpowers", "__pycache__", "data", "results"}
+SKIP_DIRS = {".git", ".venv", "__pycache__", "data", "results"}
 
 
 def _repo_files():

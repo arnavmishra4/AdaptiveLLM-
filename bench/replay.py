@@ -104,7 +104,7 @@ def replay(strategy, data, concurrency, seed=7, cache_overhead_s=0.0, routing_ov
         failed = row.get("error") is not None
         ok.append(False if failed else bool(passes[t].get(p["id"], False)))
         costs.append(request_cost(row, t, concurrency, data["prices"], gpu))
-        # a miss embeds twice: the lookup, then the save (ponytail: time-sensitive prompts skip the save; counted anyway)
+        # a miss embeds twice: the lookup, then the save (time-sensitive prompts skip the save; counted anyway)
         lats.append((row.get("latency_s") or 0.0) + extra + (cache_overhead_s if use_cache else 0.0))
     n = len(prompts)
     lo, hi = wilson(sum(ok), n)

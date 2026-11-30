@@ -61,7 +61,7 @@ async def route(req: Req):
     return {"pick": pick, "probs": probs, "route_ms": round((time.perf_counter() - t) * 1000, 1)}
 
 
-# ---- caps (in memory, keyed by UTC date; ponytail: resets on restart, use a store if the Space sleeps often) ----
+# ---- caps (in memory, keyed by UTC date; resets on restart, use a store if the Space sleeps often) ----
 _caps = {"day": None, "total": 0, "ip": {}}
 
 

@@ -4,7 +4,7 @@ import joblib
 import numpy as np
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
-# ponytail: spec says 512 tokens, but bge-small is compute-bound at ~27 ms for 200 tokens (~13 ms at 64, ~17 ms at 96, ~20 ms at 128) on a 4-core CPU;
+# Note: spec says 512 tokens, but bge-small is compute-bound at ~27 ms for 200 tokens (~13 ms at 64, ~17 ms at 96, ~20 ms at 128) on a 4-core CPU;
 # 96 tokens meets the 20 ms p95 budget. Raise if the budget moves.
 MAX_TOKENS = 96
 _embedder = None
